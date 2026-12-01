@@ -10,7 +10,10 @@ import pandas as pd
 
 from src import update_climate as uc
 
-CLIMATE = pd.read_csv(uc.CLIMATE_PATH)
+# The real table as it stood up to the 2025 seasons. The monthly workflow keeps adding seasons
+# (wheat 2026 arrived in DataOps run 5), so the tests fix their starting point instead of
+# depending on whatever the newest season in the table is.
+CLIMATE = pd.read_csv(uc.CLIMATE_PATH).query("year <= 2025").reset_index(drop=True)
 TWO = CLIMATE[CLIMATE["district_id"].isin(["PB_Faisalabad", "SD_Badin"])].reset_index(drop=True)
 
 
