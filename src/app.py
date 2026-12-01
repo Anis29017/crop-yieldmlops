@@ -1,4 +1,7 @@
-"""FastAPI prediction service: /health, /predict, /stats (+ auto /docs).
+"""FastAPI prediction service: /health, /predict, /explain, /stats, /version (+ auto /docs).
+
+/explain takes the same input as /predict and says how much each feature moved the forecast
+(src/explain.py).
 
 Monitoring: a middleware times every request. /stats shows the request count,
 average latency overall and per endpoint (with p95 and max), and how long the
@@ -23,6 +26,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
+from src.explain import NotExplainable, explain
 from src.prepare_data import FEATURES, add_derived
 
 MODEL_PATH = os.getenv("MODEL_PATH", "models/model.pkl")
@@ -174,6 +178,40 @@ def predict(data: YieldInput):
         year=data.year,
         predicted_yield_t_ha=round(pred, 3),
     )
+
+
+class Effect(BaseModel):
+    feature: str
+    value: str | float | int
+    effect_percent: float = Field(..., description="% change this feature makes to the forecast")
+    direction: Literal["up", "down", "none"]
+
+
+class ExplainOutput(BaseModel):
+    district: str
+    crop: str
+    year: int
+    predicted_yield_t_ha: float
+    recent_average_t_ha: float = Field(..., description="Mean of the previous 3 years' yields")
+    baseline_t_ha: float = Field(..., description="Forecast before any feature is looked at")
+    effects: list[Effect] = Field(..., description="Largest effect first")
+    how_to_read: str
+    method: str
+
+
+@app.post("/explain", response_model=ExplainOutput)
+def explain_prediction(data: YieldInput):
+    """Same input as /predict: the forecast, and how much each feature moved it up or down."""
+    try:
+        model = load_model()
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    row = add_derived(pd.DataFrame([data.model_dump()]))[FEATURES]
+    try:
+        result = explain(model, row)
+    except NotExplainable as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    return ExplainOutput(district=data.district, crop=data.crop, year=data.year, **result)
 
 
 @app.get("/stats")
