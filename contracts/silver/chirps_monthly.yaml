@@ -1,0 +1,19 @@
+name: chirps_monthly
+layer: silver
+path: data/silver/chirps_monthly.csv
+owner: Adeena Arif
+purpose: Monthly CHIRPS rainfall averaged over each district; the rainfall input of the per-season features.
+built_by: src/fetch_chirps.py
+refresh: built once (Milestone 1, 1981-2025); new seasons go straight into climate_features via src/update_climate.py
+privacy: public satellite data, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id, year, month]
+references:
+  district_id: data/silver/district_points.csv
+columns:
+  district_id: {type: str}
+  year: {type: int, min: 1981, max: next_year}
+  month: {type: int, min: 1, max: 12}
+  rain_mm: {type: float, min: 0, max: 2000, unit: mm per month}
+also_checked_by:
+  - "src/fetch_chirps.py check: every month has every district"

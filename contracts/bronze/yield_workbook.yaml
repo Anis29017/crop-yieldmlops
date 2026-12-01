@@ -1,0 +1,28 @@
+name: yield_workbook
+layer: bronze
+path: data/bronze/Pakistan_Master_Yield_1981-2025.xlsx
+sheet: All Data
+owner: Adeena Arif
+purpose: District yields 1981-2025 for wheat, cotton, rice and sugarcane, compiled by hand from PBS (1981-2009), the provincial crop reporting services and MNFSR books; the source of every yield label.
+built_by: by hand (Milestone 1); never edited since - new years arrive as new books (data/silver/new_yields)
+refresh: never (bronze is append-only)
+privacy: public government statistics, no personal data
+freshness: not set yet (Phase 6)
+key: [province, district, crop, year]
+columns:
+  year: {type: int, min: 1981, max: next_year}
+  crop: {type: str, allowed: [wheat, cotton, rice, sugarcane]}
+  district: {type: str}
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  area_ha: {type: float, gt: 0, unit: hectares}
+  production_t: {type: float, min: 0, unit: tonnes}
+  yield_t_ha: {type: float, min: 0, unit: t/ha}
+  note: {type: str, nullable: true}
+  correction: {type: str, nullable: true}
+  source: {type: str, note: the book each row was read from (validate_yields E9)}
+  pdf_page: {type: str}
+  production_as_printed_000: {type: str}
+  production_unit_printed: {type: str}
+also_checked_by:
+  - "src/validate_yields.py E1-E9 (stop the pipeline) and W1-W2 (warnings), every time build_yield_labels runs"
+  - "src/layers.py check: the file still matches its SHA-256 in data/bronze/INGEST_LOG.csv"

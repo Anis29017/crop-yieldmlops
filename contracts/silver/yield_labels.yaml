@@ -1,0 +1,23 @@
+name: yield_labels
+layer: silver
+path: data/silver/yield_labels.csv
+owner: Adeena Arif
+purpose: One validated yield per district, crop and year, with its district_id - the workbook plus approved new-book rows (the workbook wins where both have a year).
+built_by: src/build_yield_labels.py
+refresh: rebuilt on every pipeline run, Docker build and monthly workflow run (not kept in git)
+privacy: public government statistics, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id, crop, year]
+references:
+  district_id: data/silver/district_points.csv
+columns:
+  district_id: {type: str}
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  district: {type: str}
+  crop: {type: str, allowed: [wheat, cotton, rice, sugarcane]}
+  year: {type: int, min: 1981, max: next_year}
+  area_ha: {type: float, gt: 0, unit: hectares}
+  production_t: {type: float, min: 0, unit: tonnes}
+  yield_t_ha: {type: float, min: 0, unit: t/ha}
+also_checked_by:
+  - "src/validate_yields.py E1-E9 and W1-W2 (build_yield_labels stops on any error)"

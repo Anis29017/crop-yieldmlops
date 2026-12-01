@@ -1,0 +1,19 @@
+name: district_name_table
+layer: silver
+path: data/silver/district_name_table.csv
+owner: Adeena Arif
+purpose: How each of the 134 yield districts maps to HDX administrative boundaries (one unit, several merged, or a parent unit), so every district gets a boundary for weather and soil.
+built_by: by hand (Milestone 1)
+refresh: changes only when a district is added or split; edited by hand through a reviewed pull request
+privacy: public place names, no personal data
+freshness: not set yet (Phase 6)
+key: [province, yield_district]
+columns:
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  yield_district: {type: str}
+  rule: {type: str}
+  hdx_level: {type: str}
+  hdx_names: {type: str}
+  hdx_pcodes: {type: str}
+  check: {type: str, nullable: true}
+  note: {type: str, nullable: true}

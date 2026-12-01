@@ -1,0 +1,22 @@
+name: climate_features
+layer: silver
+path: data/silver/climate_features.csv
+owner: Adeena Arif
+purpose: Weather of each crop's growing season, per district and year - the climate features of the model.
+built_by: src/build_climate_features.py (Milestone 1, 1981-2025); src/update_climate.py adds each new finished season
+refresh: monthly (Fetch source data workflow), when a crop season has finished and its weather is published
+privacy: public satellite and model data, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id, crop, year]
+references:
+  district_id: data/silver/district_points.csv
+columns:
+  district_id: {type: str}
+  crop: {type: str, allowed: [wheat, cotton, rice, sugarcane]}
+  year: {type: int, min: 1981, max: next_year}
+  season_tmax_mean: {type: float, min: -20, max: 55, unit: "°C"}
+  heat_days_40c: {type: int, min: 0, max: 366, unit: days}
+  season_rain_mm: {type: float, min: 0, max: 5000, unit: mm}
+  rain_anomaly: {type: float, unit: mm, note: season rain minus the district's 1981-2017 average for that crop}
+  season_rh_mean: {type: float, min: 0, max: 100, unit: "%"}
+  season_solar_mean: {type: float, nullable: true, min: 0, max: 40, unit: MJ/m²/day, note: empty before 1984 (NASA POWER has no sunlight data for 1981-1983)}

@@ -1,0 +1,17 @@
+name: district_aliases
+layer: silver
+path: data/silver/district_aliases.csv
+owner: Adeena Arif
+purpose: District spellings used in the source books, mapped to our district names, so a new book's rows join the right district.
+built_by: by hand, when a book reader reports an unknown name
+refresh: when a new book uses a new spelling (through a reviewed pull request)
+privacy: public place names, no personal data
+freshness: not set yet (Phase 6)
+key: [source, book_province, book_name]
+columns:
+  source: {type: str, allowed: [mnfsr, punjab_crs, sindh_bos]}
+  book_province: {type: str}
+  book_name: {type: str}
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  district: {type: str}
+  how: {type: str, note: why the spelling maps to this district}

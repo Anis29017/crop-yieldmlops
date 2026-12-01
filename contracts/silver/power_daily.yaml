@@ -1,0 +1,20 @@
+name: power_daily
+layer: silver
+path: data/silver/power_daily.csv
+owner: Adeena Arif
+purpose: Daily NASA POWER weather for each district point, combined from the bronze downloads; the input of the per-season weather features.
+built_by: src/fetch_nasa_power.py (combine)
+refresh: built once (Milestone 1, 1981-2025); new seasons go straight into climate_features via src/update_climate.py. Large, not kept in git.
+privacy: public satellite and model data, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id, date]
+references:
+  district_id: data/silver/district_points.csv
+columns:
+  district_id: {type: str}
+  date: {type: date}
+  T2M_MAX: {type: float, nullable: true, unit: "°C", note: NASA POWER leaves the newest days empty until they are processed}
+  T2M_MIN: {type: float, nullable: true, unit: "°C"}
+  PRECTOTCORR: {type: float, nullable: true, unit: mm/day}
+  RH2M: {type: float, nullable: true, unit: "%"}
+  ALLSKY_SFC_SW_DWN: {type: float, nullable: true, unit: MJ/m²/day, note: no data before 1984}

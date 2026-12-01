@@ -1,0 +1,18 @@
+name: ingest_log
+layer: bronze
+path: data/bronze/INGEST_LOG.csv
+owner: Adeena Arif
+purpose: One line per file that arrived in bronze (other than books, which are in the manifest) - source, URL, SHA-256, size, fetch time - so any later change to a bronze file is caught.
+built_by: src/layers.py (record_bronze, adopt), called by the fetch scripts and src/update_climate.py
+refresh: a line is added whenever a fetch script downloads a file
+privacy: file records only, no personal data
+freshness: not set yet (Phase 6)
+key: [path]
+columns:
+  path: {type: str, pattern: "^data/bronze/"}
+  source: {type: str}
+  url: {type: str, nullable: true, note: empty for the hand-compiled workbook}
+  sha256: {type: str, pattern: "^[0-9a-f]{64}$"}
+  bytes: {type: int, gt: 0}
+  fetched_at_utc: {type: datetime, nullable: true, note: empty for files already on disk before logging began}
+  note: {type: str, nullable: true}

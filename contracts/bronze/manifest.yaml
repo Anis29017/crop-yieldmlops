@@ -1,0 +1,23 @@
+name: manifest
+layer: bronze
+path: data/bronze/manifest.csv
+owner: Adeena Arif
+purpose: Every yield book listed on the three official source pages, so only new books are downloaded; for a downloaded book, its SHA-256 and size.
+built_by: src/dataops/fetch.py
+refresh: monthly (Fetch source data workflow, 1st of the month 03:00 UTC), only when a new book appears
+privacy: public government publications, no personal data
+freshness: not set yet (Phase 6)
+key: [url]
+columns:
+  source: {type: str, allowed: [mnfsr, punjab_crs, sindh_bos]}
+  edition: {type: str}
+  season: {type: str, nullable: true, note: empty for books that cover the whole year}
+  title: {type: str}
+  url: {type: str, pattern: "^https?://"}
+  status: {type: str, allowed: [known, new, processed, failed, invalid]}
+  sha256: {type: str, nullable: true, pattern: "^[0-9a-f]{64}$", note: empty for books recorded as known without downloading}
+  bytes: {type: int, nullable: true, gt: 0}
+  first_seen: {type: date}
+  note: {type: str, nullable: true}
+also_checked_by:
+  - "src/layers.py check: every downloaded book still matches the SHA-256 recorded here"
