@@ -1,10 +1,11 @@
 """DataOps - read every downloaded book with the reader for its source, one Excel file per book.
 
-Runs after the fetcher (src/dataops/fetch.py), on the same folder:
-  <folder>/<source>/<book>.pdf   ->   <folder>/excel/<source>__<book>.xlsx
-and writes <folder>/reading.md (also added to report.md, the pull request text).
+Runs after the fetcher (src/dataops/fetch.py), on its download folder (bronze, read only):
+  <folder>/<source>/<book>.pdf   ->   <run-dir>/excel/<source>__<book>.xlsx
+and writes <run-dir>/reading.md (also added to <run-dir>/report.md, the pull request text).
+Nothing is written into the download folder: bronze holds only what the sources published.
 
-With --accept <dir> (the monthly workflow uses data/sources/new_yields), the rows of every
+With --accept <dir> (the monthly workflow uses data/silver/new_yields), the rows of every
 book that passed ALL its checks (no failed total, no unknown district name) are also written
 to <dir>/<source>__<book>.csv. Those files go into the pull request; once a person reviews
 and merges it, build_yield_labels adds them to the training data. A book with any failed
@@ -19,8 +20,8 @@ Reader per source:
 A book that cannot be read is reported, never skipped silently, and does not stop the others.
 
 Usage:
-  python -m src.dataops.read_books /tmp/crop-yield-sources
-  python -m src.dataops.read_books /tmp/crop-yield-sources --accept data/sources/new_yields
+  python -m src.dataops.read_books data/bronze/books --run-dir /tmp/crop-yield-run
+  python -m src.dataops.read_books data/bronze/books --run-dir /tmp/crop-yield-run --accept data/silver/new_yields
 """
 
 import argparse
@@ -31,17 +32,19 @@ import sys
 import pandas as pd
 
 from src.dataops import read_mnfsr, read_punjab, read_sindh
+from src.dataops.fetch import RUN_DIR
 
 READERS = {"mnfsr": read_mnfsr, "punjab_crs": read_punjab, "sindh_bos": read_sindh}
 
 
-def read_folder(folder, accept_dir=None):
+def read_folder(folder, accept_dir=None, run_dir=None):
+    run_dir = run_dir or folder
     results = []
     for source, reader in READERS.items():
         for pdf in sorted(glob.glob(os.path.join(folder, source, "*.pdf"))):
             name = os.path.splitext(os.path.basename(pdf))[0]
-            out = os.path.join(folder, "excel", f"{source}__{name}.xlsx")
-            entry = {"source": source, "book": os.path.basename(pdf), "excel": os.path.relpath(out, folder)}
+            out = os.path.join(run_dir, "excel", f"{source}__{name}.xlsx")
+            entry = {"source": source, "book": os.path.basename(pdf), "excel": os.path.relpath(out, run_dir)}
             try:
                 result = reader.read_book(pdf)
                 kept = read_mnfsr.write_excel(result, out)  # same Excel layout for every source
@@ -98,13 +101,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Read every downloaded book into an Excel file")
     parser.add_argument("folder", help="the fetcher's download folder")
     parser.add_argument("--accept", help="folder for the CSV rows of books that passed every check")
+    parser.add_argument("--run-dir", default=RUN_DIR,
+                        help=f"folder for the Excel files, reading.md and report.md (default: {RUN_DIR})")
     args = parser.parse_args(argv)
-    results = read_folder(args.folder, args.accept)
+    run_dir = os.path.expanduser(args.run_dir)
+    os.makedirs(run_dir, exist_ok=True)
+    results = read_folder(args.folder, args.accept, run_dir)
     text = summarise(results)
     print(text)
-    with open(os.path.join(args.folder, "reading.md"), "w") as f:
+    with open(os.path.join(run_dir, "reading.md"), "w") as f:
         f.write(text)
-    report = os.path.join(args.folder, "report.md")
+    report = os.path.join(run_dir, "report.md")
     if os.path.exists(report):
         with open(report, "a") as f:
             f.write("\n" + text)

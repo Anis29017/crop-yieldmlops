@@ -40,7 +40,7 @@ VALID_INPUT = {
 
 client = TestClient(app)
 
-REAL_DATA = "data/processed.csv"  # real prepared rows, committed to the repo
+REAL_DATA = "data/gold/processed.csv"  # real prepared rows, committed to the repo
 
 
 def _real_rows():

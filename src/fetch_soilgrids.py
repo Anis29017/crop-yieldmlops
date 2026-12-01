@@ -6,8 +6,8 @@ average resampling, saves it, then averages it inside each district.
 The 0-5, 5-15 and 15-30 cm layers are combined into one 0-30 cm value,
 weighted by layer thickness.
 
-Outputs: data/raw/soilgrids/{property}_{depth}.tif
-         data/interim/soil_features.csv
+Outputs: data/bronze/soilgrids/{property}_{depth}.tif
+         data/silver/soil_features.csv
              district_id, soil_ph, soil_oc, soil_clay, soil_sand, soil_nitrogen
 
 Usage:  python -m src.fetch_soilgrids
@@ -26,6 +26,8 @@ from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 from rasterio.vrt import WarpedVRT
 from rasterstats import zonal_stats
+
+from src import layers
 
 VRT_URL = "https://files.isric.org/soilgrids/latest/data/{prop}/{prop}_{depth}_mean.vrt"
 
@@ -46,9 +48,9 @@ LON_MIN, LAT_MIN, LON_MAX, LAT_MAX = 60.5, 23.5, 77.9, 37.2
 RES = 0.01
 SOIL_NODATA = -32768
 
-POLYGONS_PATH = "data/interim/districts.gpkg"
-RAW_DIR = "data/raw/soilgrids"
-OUT_PATH = "data/interim/soil_features.csv"
+POLYGONS_PATH = layers.DISTRICTS_GPKG
+RAW_DIR = layers.SOILGRIDS_DIR
+OUT_PATH = layers.SOIL_FEATURES
 
 GDAL_OPTIONS = {
     "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",  # don't list the server folder
@@ -99,6 +101,8 @@ def download_layer(prop, depth, raw_dir=RAW_DIR):
     }
     with rasterio.open(out, "w", **profile) as dst:
         dst.write(data, 1)
+    layers.record_bronze(out, "soilgrids", VRT_URL.format(prop=prop, depth=depth),
+                         note="averaged onto the Pakistan grid while downloading (global layer not kept)")
     return out
 
 

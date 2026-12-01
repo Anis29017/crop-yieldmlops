@@ -16,7 +16,7 @@ def test_a_book_that_cannot_be_read_is_reported_and_the_others_continue(tmp_path
 
 def test_report_gets_the_reading_table(tmp_path):
     (tmp_path / "report.md").write_text("# Source check\n")
-    read_books.main([str(tmp_path)])
+    read_books.main([str(tmp_path), "--run-dir", str(tmp_path)])
     assert "No downloaded books to read" in (tmp_path / "report.md").read_text()
     assert (tmp_path / "reading.md").exists()
 

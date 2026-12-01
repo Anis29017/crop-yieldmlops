@@ -1,4 +1,4 @@
-"""Tests for data versioning (src/data_version.py) on the real data/processed.csv."""
+"""Tests for data versioning (src/data_version.py) on the real data/gold/processed.csv."""
 
 from datetime import date
 
@@ -28,8 +28,8 @@ def test_any_change_gives_a_new_version(tmp_path):
 
 def test_describe_lists_every_input_file():
     info = dv.describe()
-    assert "data/raw/Pakistan_Master_Yield_1981-2025.xlsx" in info["inputs"]
-    assert "data/interim/climate_features.csv" in info["inputs"]
+    assert "data/bronze/Pakistan_Master_Yield_1981-2025.xlsx" in info["inputs"]
+    assert "data/silver/climate_features.csv" in info["inputs"]
     assert info["rows"] == len(pd.read_csv(dv.PROCESSED))
     assert info["newest_year"]["wheat"] >= 2025
 

@@ -1,9 +1,9 @@
 """Step 7 - Merge yields, season weather and soil into one table.
 
-Inputs:  data/raw/yield_labels.csv            (step 6)
-         data/interim/climate_features.csv    (step 5)
-         data/interim/soil_features.csv       (step 4)
-Output:  data/raw/master.csv   one row per district x crop x year
+Inputs:  data/silver/yield_labels.csv            (step 6)
+         data/silver/climate_features.csv    (step 5)
+         data/silver/soil_features.csv       (step 4)
+Output:  data/silver/master.csv   one row per district x crop x year
 
 prev_yield, prev2_yield, prev3_yield = the same district and crop's yield in
 EXACTLY 1, 2 and 3 years before. If one of those years is missing (a gap in the
@@ -15,10 +15,12 @@ Usage:  python -m src.build_master
 
 import pandas as pd
 
-LABELS_PATH = "data/raw/yield_labels.csv"
-CLIMATE_PATH = "data/interim/climate_features.csv"
-SOIL_PATH = "data/interim/soil_features.csv"
-OUT_PATH = "data/raw/master.csv"
+from src import layers
+
+LABELS_PATH = layers.YIELD_LABELS
+CLIMATE_PATH = layers.CLIMATE_FEATURES
+SOIL_PATH = layers.SOIL_FEATURES
+OUT_PATH = layers.MASTER
 
 KEY = ["district_id", "crop", "year"]
 

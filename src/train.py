@@ -40,13 +40,13 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 from xgboost import XGBRegressor
 
-from src import data_version
+from src import data_version, layers
 from src.model import RecentYieldRatioRegressor, recent_average
 from src.prepare_data import CROPS, FEATURES, PROVINCES, TARGET
 
 warnings.filterwarnings("ignore", message=".*pickle or cloudpickle format.*")
 
-DATA_PATH = "data/processed.csv"
+DATA_PATH = layers.PROCESSED
 MODEL_DIR = "models"
 MODEL_PATH = os.path.join(MODEL_DIR, "model.pkl")
 BEST_RUN_PATH = os.path.join(MODEL_DIR, "best_run.json")

@@ -1,7 +1,7 @@
 """Tests for the yield-label, merge and cleaning steps.
 
 The join tests use tiny hand-written tables (two fake district IDs) only to check
-the join logic itself; the cleaning tests use real rows from data/processed.csv.
+the join logic itself; the cleaning tests use real rows from data/gold/processed.csv.
 """
 
 import pandas as pd
@@ -17,7 +17,7 @@ from src.prepare_data import (
     validate,
 )
 
-REAL_DATA = "data/processed.csv"  # real prepared rows, committed to the repo
+REAL_DATA = "data/gold/processed.csv"  # real prepared rows, committed to the repo
 
 
 def _real_rows():

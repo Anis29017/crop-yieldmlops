@@ -5,14 +5,14 @@ Uses the OCHA / HDX Pakistan administrative boundaries (2022):
   adm2 = districts, adm3 = tehsils.
 
 Every district in the yield data gets exactly one shape, built from the
-units listed in data/raw/district_name_table.csv:
+units listed in data/silver/district_name_table.csv:
   - same name or different spelling  -> one HDX district
   - districts the yield data reports as one (e.g. Karachi, Chitral) -> HDX districts joined
   - old districts / frontier regions / 2024 Punjab districts -> the matching HDX tehsil
 
 Writes (same columns as before, so the weather and soil scripts work unchanged):
-  data/interim/districts.gpkg         polygons (for CHIRPS + SoilGrids)
-  data/interim/district_points.csv    one point per district (for NASA POWER)
+  data/silver/districts.gpkg         polygons (for CHIRPS + SoilGrids)
+  data/silver/district_points.csv    one point per district (for NASA POWER)
 
 The 'district' and 'province' columns are spelled exactly as in the yield
 data, so prepare_data.py can join on (province, district).
@@ -26,10 +26,12 @@ import re
 import geopandas as gpd
 import pandas as pd
 
-HDX_DIR = "data/raw/hdx/pak_admin_boundaries"
-NAME_TABLE = "data/raw/district_name_table.csv"
-OUT_POLYGONS = "data/interim/districts.gpkg"
-OUT_POINTS = "data/interim/district_points.csv"
+from src import layers
+
+HDX_DIR = layers.HDX_DIR
+NAME_TABLE = layers.DISTRICT_NAMES
+OUT_POLYGONS = layers.DISTRICTS_GPKG
+OUT_POINTS = layers.DISTRICT_POINTS
 
 PROVINCE_CODE = {
     "Punjab": "PB",
@@ -117,7 +119,7 @@ def main():
         f"{len(gdf)} districts; per province: {gdf.province.value_counts().to_dict()}"
     )
 
-    os.makedirs("data/interim", exist_ok=True)
+    os.makedirs(layers.SILVER, exist_ok=True)
     gdf.to_file(OUT_POLYGONS, driver="GPKG")
     query_points(gdf).to_csv(OUT_POINTS, index=False)
     print(f"Wrote {OUT_POLYGONS} and {OUT_POINTS}")

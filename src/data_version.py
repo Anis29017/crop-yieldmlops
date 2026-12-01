@@ -1,6 +1,6 @@
 """Data versioning: which exact data every model was trained on.
 
-A data version is the fingerprint (first 12 characters of the SHA-256) of data/processed.csv,
+A data version is the fingerprint (first 12 characters of the SHA-256) of data/gold/processed.csv,
 the table the models train on. The same data always gives the same version, and any change -
 a new book, a corrected number, a new climate season - gives a new one. processed.csv is built
 from the input files below by build_yield_labels -> build_master -> prepare_data, and that
@@ -35,15 +35,17 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-PROCESSED = "data/processed.csv"
-VERSIONS = "data/DATA_VERSIONS.csv"
+from src import layers
+
+PROCESSED = layers.PROCESSED
+VERSIONS = layers.DATA_VERSIONS
 INPUTS = [
-    "data/raw/Pakistan_Master_Yield_1981-2025.xlsx",
-    "data/sources/new_yields/*.csv",
-    "data/interim/climate_features.csv",
-    "data/interim/soil_features.csv",
-    "data/interim/district_points.csv",
-    "data/raw/district_name_table.csv",
+    layers.YIELD_WORKBOOK,
+    layers.NEW_YIELDS_DIR + "/*.csv",
+    layers.CLIMATE_FEATURES,
+    layers.SOIL_FEATURES,
+    layers.DISTRICT_POINTS,
+    layers.DISTRICT_NAMES,
 ]
 CROPS = ["wheat", "rice", "cotton", "sugarcane"]
 COLUMNS = ["date", "data_version", "rows", "first_year"] + [f"newest_{c}" for c in CROPS] + \

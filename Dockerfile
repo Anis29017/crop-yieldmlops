@@ -37,10 +37,12 @@ RUN pip install -r requirements.txt
 
 # 2. Source code and the real input data (no generated data anywhere).
 COPY src/ src/
-COPY data/raw/Pakistan_Master_Yield_1981-2025.xlsx data/raw/district_name_table.csv data/raw/
-COPY data/interim/district_points.csv data/interim/climate_features.csv data/interim/soil_features.csv data/interim/
+# Medallion layers (src/layers.py): bronze = as received, silver = cleaned and validated.
+# Gold (data/gold/processed.csv) is rebuilt below from these, never copied in.
+COPY data/bronze/Pakistan_Master_Yield_1981-2025.xlsx data/bronze/
+COPY data/silver/district_name_table.csv data/silver/district_points.csv data/silver/climate_features.csv data/silver/soil_features.csv data/silver/
 # Rows from new books, added by the DataOps pipeline through reviewed pull requests.
-COPY data/sources/new_yields/ data/sources/new_yields/
+COPY data/silver/new_yields/ data/silver/new_yields/
 
 # The code version recorded with the model (src/data_version.py); the image has no git.
 # CI passes GITHUB_SHA; Render passes its environment variables, RENDER_GIT_COMMIT among them,

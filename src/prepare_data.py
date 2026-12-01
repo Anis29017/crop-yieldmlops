@@ -10,15 +10,17 @@ Cleaning (each step prints how many rows it removed and why):
   2. rows whose yield is outside a plausible range for the crop
 Then validation checks the result and stops on any remaining problem.
 
-Output: data/processed.csv
+Output: data/gold/processed.csv
 """
 
 import os
 
 import pandas as pd
 
-RAW_PATH = "data/raw/master.csv"
-OUT_PATH = "data/processed.csv"
+from src import layers
+
+RAW_PATH = layers.MASTER
+OUT_PATH = layers.PROCESSED
 
 CROPS = ["wheat", "cotton", "rice", "sugarcane"]
 PROVINCES = ["Punjab", "Sindh", "Khyber Pakhtunkhwa", "Balochistan", "Islamabad"]

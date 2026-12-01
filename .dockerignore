@@ -14,16 +14,17 @@ mlflow.db
 models
 
 # Files the build recreates from the real inputs.
-data/raw/master.csv
-data/raw/yield_labels.csv
-data/processed.csv
-data/processed_sample.csv
+data/silver/master.csv
+data/silver/yield_labels.csv
+data/gold/processed.csv
+data/gold/processed_sample.csv
 
 # Large download caches (not needed to build or run the API).
-data/raw/nasa_power
-data/raw/chirps
-data/raw/soilgrids
-data/raw/hdx
-data/interim/power_daily.csv
-data/interim/chirps_monthly.csv
-data/interim/districts.gpkg
+data/bronze/books
+data/bronze/nasa_power
+data/bronze/chirps
+data/bronze/soilgrids
+data/bronze/hdx
+data/silver/power_daily.csv
+data/silver/chirps_monthly.csv
+data/silver/districts.gpkg

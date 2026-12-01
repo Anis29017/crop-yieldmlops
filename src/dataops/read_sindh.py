@@ -14,7 +14,7 @@ ignored (only numbers sitting under a year column count).
 Needs the tesseract program: Mac `brew install tesseract`, Ubuntu `apt-get install tesseract-ocr`.
 
 Usage:
-  python -m src.dataops.read_sindh <book.pdf> --out data/sources/new/sindh_statistics_2025.xlsx
+  python -m src.dataops.read_sindh <book.pdf> --out sindh_statistics_2025.xlsx
 """
 
 import argparse
@@ -241,7 +241,7 @@ def read_book(pdf_path, aliases_path=common.ALIASES, workbook_path=common.WORKBO
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Read the district crop tables of a scanned Sindh Statistics book")
     parser.add_argument("pdf")
-    parser.add_argument("--out", required=True, help="Excel file to write, e.g. data/sources/new/sindh_statistics_2025.xlsx")
+    parser.add_argument("--out", required=True, help="Excel file to write, e.g. sindh_statistics_2025.xlsx")
     args = parser.parse_args(argv)
     result = read_book(args.pdf)
     common.report(result, common.write_excel(result, args.out), args.out)
