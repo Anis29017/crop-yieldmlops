@@ -33,7 +33,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from src import admin
+from src import admin, audit
 
 COLORS = ("blue", "green")
 DEFAULT_COLOR = "blue"
@@ -106,16 +106,24 @@ def status():
 
 
 @app.post("/router/switch")
-def switch(body: SwitchRequest, x_admin_token: str = Header(default="")):
+def switch(body: SwitchRequest, request: Request, x_admin_token: str = Header(default=""),
+           x_actor: str = Header(default="")):
     """Send all traffic to body.color. Only for whoever holds ROUTER_ADMIN_TOKEN; the checks on the
-    new colour are done by src/blue_green.py before it calls this."""
+    new colour are done by src/blue_green.py before it calls this. Recorded in the audit trail
+    (src/audit.py) with X-Actor, the person the caller says it acts for (the release workflow sends
+    the GitHub user who started it), also when the token is refused."""
+    actor = (x_actor or "unknown")[:64]
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
     token = os.getenv("ROUTER_ADMIN_TOKEN", "")
     if not token:
         raise HTTPException(status_code=403, detail="switching is turned off: ROUTER_ADMIN_TOKEN is not set on the router")
-    if not hmac.compare_digest(x_admin_token.encode(), token.encode()):
-        raise HTTPException(status_code=401, detail="wrong or missing X-Admin-Token")
     previous = app.state.active
+    if not hmac.compare_digest(x_admin_token.encode(), token.encode()):
+        audit.record(actor, "switch", "refused (401)", f"{previous}->{body.color}", "wrong or missing X-Admin-Token",
+                     source="router token", ip=ip)
+        raise HTTPException(status_code=401, detail="wrong or missing X-Admin-Token")
     set_active(body.color)
+    audit.record(actor, "switch", "ok", f"{previous}->{body.color}", source="router token", ip=ip)
     return {"active": body.color, "previous": previous}
 
 

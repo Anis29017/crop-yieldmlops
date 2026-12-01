@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write   # to add this run to the audit trail (branch audit-log, src/audit.py)
   packages: write
 
 jobs:
@@ -110,6 +110,7 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
       - name: ${{ env.ACTION }}
+        id: run
         if: steps.settings.outputs.ready == 'true'
         run: |
           case "$ACTION" in
@@ -122,6 +123,14 @@ jobs:
             rollback) python -m src.blue_green rollback ;;
             status)   python -m src.blue_green status ;;
           esac
+      - name: Record this run in the audit trail (who started it, what, how it ended)
+        if: always() && steps.settings.outputs.ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESULT: ${{ steps.run.outcome }}
+        run: >
+          python -m src.audit record --actor "$GITHUB_ACTOR" --action "$ACTION" --result "$RESULT"
+          --target "${IMAGE:-$TAG}" --source "release workflow run $GITHUB_RUN_NUMBER"
       - name: Keep the switch record (time, from, to, image, model and data version)
         if: always()
         uses: actions/upload-artifact@v4

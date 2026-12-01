@@ -5,7 +5,8 @@ may do depends on their role:
 
   role       may
   viewer     see which colour is live and what each colour runs (image, model, data, code)
-  operator   the above, and run the checks (/health and a real forecast) on both colours
+  operator   the above, run the checks (/health and a real forecast) on both colours, and read the
+             audit trail (src/audit.py)
   admin      the above, switch the live colour (this is also the rollback), and see the users
 
 The rule is checked on the server for every request (allowed()), not only by hiding buttons.
@@ -39,6 +40,7 @@ ROLES = ("viewer", "operator", "admin")
 PERMISSIONS = {
     "view_status": {"viewer", "operator", "admin"},
     "run_checks": {"operator", "admin"},
+    "view_audit": {"operator", "admin"},
     "switch": {"admin"},
     "view_users": {"admin"},
 }
