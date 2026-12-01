@@ -1,0 +1,131 @@
+name: Release (blue-green on Render)
+
+# A new version goes to the idle colour, is checked there while users keep using the live one,
+# and then all traffic moves to it in one step. The old version keeps running, so a rollback is
+# one step too. The steps are in src/blue_green.py; the router is src/router.py.
+#
+#   push a tag v*          build the image, check it starts, push it to
+#                          ghcr.io/<owner>/<repo>:<tag>, then release it
+#   run by hand: release   release an image tag that is already in the registry (e.g. an older one)
+#                rollback  send traffic back to the other colour
+#                status    which colour is live, and what each one runs
+#
+# Repository settings (Settings > Secrets and variables > Actions):
+#   secrets    RENDER_API_KEY, ROUTER_ADMIN_TOKEN
+#   variables  ROUTER_URL, BLUE_PUBLIC_URL, GREEN_PUBLIC_URL,
+#              RENDER_ROUTER_ID, RENDER_BLUE_ID, RENDER_GREEN_ID
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to do"
+        type: choice
+        options: [release, rollback, status]
+        default: release
+      tag:
+        description: "Image tag to release, already in the registry (e.g. v3.0). Only for release."
+        required: false
+
+# one release at a time: a second run waits for the first instead of switching in the middle of it
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  # 1. On a tag: build the version-tagged image, check it starts and answers, then push it.
+  image:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image name (the registry needs lower case)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+      - name: Build the image
+        run: >
+          docker build --build-arg GITHUB_SHA=${{ github.sha }} --build-arg IMAGE_TAG=${{ github.ref_name }}
+          -t ${{ steps.name.outputs.image }} .
+      - name: Check it starts and answers before it is pushed
+        run: |
+          docker run -d --name api -p 8000:8000 ${{ steps.name.outputs.image }}
+          for i in $(seq 1 30); do curl -fsS http://localhost:8000/health && break; sleep 2; done
+          curl -fsS http://localhost:8000/version | grep -q '"image_tag":"${{ github.ref_name }}"'
+          curl -fsS -X POST http://localhost:8000/predict -H "Content-Type: application/json" \
+            -d '{"district":"Faisalabad","province":"Punjab","crop":"wheat","year":2025,"season_tmax_mean":29.57,"season_rain_mm":63.93,"heat_days_40c":22,"rain_anomaly":-19.59,"soil_ph":8.02,"soil_oc":7.18,"soil_clay":20.99,"soil_sand":34.26,"soil_nitrogen":0.73,"prev_yield":3.764,"prev2_yield":3.659,"prev3_yield":3.276}'
+      - name: Push it to the GitHub container registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push ${{ steps.name.outputs.image }}
+
+  # 2. Release, roll back or show the status on Render.
+  deploy:
+    needs: image
+    # also when the image job was skipped (a run by hand), but not when it failed
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    env:
+      ACTION: ${{ github.event.inputs.action || 'release' }}
+      IMAGE: ${{ needs.image.outputs.image }}
+      TAG: ${{ github.event.inputs.tag }}
+      RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+      ROUTER_ADMIN_TOKEN: ${{ secrets.ROUTER_ADMIN_TOKEN }}
+      ROUTER_URL: ${{ vars.ROUTER_URL }}
+      BLUE_PUBLIC_URL: ${{ vars.BLUE_PUBLIC_URL }}
+      GREEN_PUBLIC_URL: ${{ vars.GREEN_PUBLIC_URL }}
+      RENDER_ROUTER_ID: ${{ vars.RENDER_ROUTER_ID }}
+      RENDER_BLUE_ID: ${{ vars.RENDER_BLUE_ID }}
+      RENDER_GREEN_ID: ${{ vars.RENDER_GREEN_ID }}
+      BLUE_GREEN_HISTORY: history.csv
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install httpx (the only package src/blue_green.py needs)
+        run: pip install "$(grep '^httpx==' requirements.txt)"
+      - name: Check the Render settings are in place
+        id: settings
+        run: |
+          missing=""
+          for v in RENDER_API_KEY ROUTER_ADMIN_TOKEN ROUTER_URL BLUE_PUBLIC_URL GREEN_PUBLIC_URL \
+                   RENDER_ROUTER_ID RENDER_BLUE_ID RENDER_GREEN_ID; do
+            [ -z "${!v}" ] && missing="$missing $v"
+          done
+          if [ "$missing" = " RENDER_API_KEY ROUTER_ADMIN_TOKEN ROUTER_URL BLUE_PUBLIC_URL GREEN_PUBLIC_URL RENDER_ROUTER_ID RENDER_BLUE_ID RENDER_GREEN_ID" ]; then
+            # before the Render services exist (they are created from the first pushed image)
+            echo "::notice::Render is not set up yet: the image was pushed, nothing was released"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$missing" ]; then
+            echo "::error::not set in the repository settings:$missing"; exit 1
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: ${{ env.ACTION }}
+        if: steps.settings.outputs.ready == 'true'
+        run: |
+          case "$ACTION" in
+            release)
+              if [ -z "$IMAGE" ]; then
+                if [ -z "$TAG" ]; then echo "::error::give the image tag to release"; exit 1; fi
+                IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}"
+              fi
+              python -m src.blue_green release "$IMAGE" ;;
+            rollback) python -m src.blue_green rollback ;;
+            status)   python -m src.blue_green status ;;
+          esac
+      - name: Keep the switch record (time, from, to, image, model and data version)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blue-green-switch
+          path: history.csv
+          if-no-files-found: ignore
