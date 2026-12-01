@@ -1,0 +1,1 @@
+{"time_utc": "2026-12-01T21:05:44+00:00", "actor": "Anis29017", "role": "", "source": "release workflow run 6", "action": "release", "target": "ghcr.io/anis29017/crop-yieldmlops:v2.4", "result": "success", "detail": "", "ip": "", "prev": "0000000000000000000000000000000000000000000000000000000000000000", "hash": "f5e26f0e7eea7a093f6696cad9d28cc9c586412f42e5688acc004e09e7a912b3"}
