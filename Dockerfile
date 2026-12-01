@@ -37,6 +37,8 @@ RUN pip install -r requirements.txt
 
 # 2. Source code and the real input data (no generated data anywhere).
 COPY src/ src/
+# Data contracts: the quality gates in the build steps below check every table against them.
+COPY contracts/ contracts/
 # Medallion layers (src/layers.py): bronze = as received, silver = cleaned and validated.
 # Gold (data/gold/processed.csv) is rebuilt below from these, never copied in.
 COPY data/bronze/Pakistan_Master_Yield_1981-2025.xlsx data/bronze/
