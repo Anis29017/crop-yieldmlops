@@ -263,3 +263,18 @@ def test_image_tags():
     assert bg.tag_of(f"{IMAGE}:v3.1") == "v3.1"
     assert bg.tag_of("localhost:5000/crop") == "latest"
     assert bg.other("blue") == "green" and bg.other("green") == "blue"
+
+
+def test_the_compose_file_is_valid_and_runs_blue_green_and_the_router():
+    """deploy/blue-green/docker-compose.yml must parse and describe the three services (it was once
+    replaced by an unrelated file, and once had a line YAML could not read)."""
+    import yaml
+
+    with open("deploy/blue-green/docker-compose.yml") as f:
+        services = yaml.safe_load(f)["services"]
+    assert set(services) == {"blue", "green", "router"}
+    assert services["blue"]["environment"]["DEPLOY_COLOR"] == "blue"
+    assert services["green"]["environment"]["DEPLOY_COLOR"] == "green"
+    env = services["router"]["environment"]
+    assert env["BLUE_URL"] == "http://blue:8000" and env["GREEN_URL"] == "http://green:8000"
+    assert {"ROUTER_ADMIN_TOKEN", "RBAC_USERS", "SESSION_SECRET", "AUDIT_FILE"} <= set(env)
