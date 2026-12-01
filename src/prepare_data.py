@@ -4,20 +4,23 @@ Reads the merged master table (district x crop x year) made by
 src/build_master.py. If that file does not exist, the script stops with an
 error: it never generates or substitutes data.
 
-Cleaning (each step prints how many rows it removed and why):
-  1. rows with any missing feature or target (e.g. the first 3 years of a series
-     have no 3 previous years, or a year is missing in the records)
-  2. rows whose yield is outside a plausible range for the crop
-Then validation checks the result and stops on any remaining problem.
+This is the gate from silver to gold (src/quality.py):
+  1. rows without the 3 previous years' yields (the first years of a series, or a gap in
+     the records) cannot be used by the model: they are left out and counted. They are
+     not bad data, so they are not quarantined.
+  2. every other row is checked against the gold contract (contracts/gold/processed.yaml).
+     Rows that break it - e.g. a yield outside the plausible range for its crop - are
+     QUARANTINED in data/quarantine/processed.csv with the rule they broke, not dropped silently.
+  3. the result must meet the gold contract completely, or the pipeline stops.
 
-Output: data/gold/processed.csv
+Output: data/gold/processed.csv; data/quarantine/processed.csv
 """
 
 import os
 
 import pandas as pd
 
-from src import layers
+from src import layers, quality
 
 RAW_PATH = layers.MASTER
 OUT_PATH = layers.PROCESSED
@@ -65,7 +68,8 @@ def add_derived(df):
 
 
 def drop_incomplete(df):
-    """Drop rows with any missing required value, reporting which column caused it."""
+    """Drop rows with any missing required value, reporting which column caused it.
+    (prepare_data no longer uses this: its quality gate quarantines such rows instead.)"""
     missing = df[REQUIRED_COLS].isna()
     bad = missing.any(axis=1)
     if bad.any():
@@ -88,7 +92,8 @@ def drop_missing_prev_yield(df):
 
 
 def drop_implausible(df):
-    """Drop rows whose yield is outside YIELD_BOUNDS for their crop, and report them."""
+    """Drop rows whose yield is outside YIELD_BOUNDS for their crop, and report them.
+    (prepare_data no longer uses this: its quality gate quarantines such rows instead.)"""
     keep = pd.Series(True, index=df.index)
     for crop, (lo, hi) in YIELD_BOUNDS.items():
         m = (df["crop"] == crop) & ((df[TARGET] < lo) | (df[TARGET] > hi))
@@ -118,17 +123,34 @@ def validate(df):
     return True
 
 
-def prepare_data(raw_path=RAW_PATH, out_path=OUT_PATH):
+HISTORY = ["prev_yield", "prev2_yield", "prev3_yield"]
+
+
+def prepare_data(raw_path=RAW_PATH, out_path=OUT_PATH, quarantine_dir=None):
+    """quarantine_dir: where the quarantined rows go; by default data/quarantine for the real
+    gold table, and a quarantine/ folder next to out_path otherwise (tests, experiments)."""
     if not os.path.exists(raw_path):
         raise FileNotFoundError(
             f"{raw_path} not found. Build it from the real data first: "
             "python -m src.build_yield_labels && python -m src.build_master "
             "(or run everything with python -m src.run_pipeline)."
         )
-    df = pd.read_csv(raw_path)
+    if quarantine_dir is None:
+        quarantine_dir = layers.QUARANTINE_DIR if out_path == OUT_PATH else \
+            os.path.join(os.path.dirname(out_path) or ".", "quarantine")
+    df = add_derived(pd.read_csv(raw_path))
     print(f"Read {len(df)} rows from {raw_path}")
-    df = drop_implausible(drop_incomplete(add_derived(df)))[REQUIRED_COLS]
+    history = df[HISTORY].notna().all(axis=1)
+    print(f"Left out {int((~history).sum())} rows without the 3 previous years' yields "
+          "(first years of a series or gaps; not quarantined)")
+    df, rejected = quality.gate(df[history][REQUIRED_COLS], "processed", quarantine=True)
+    path = quality.write_quarantine(rejected, "processed", quarantine_dir)
+    for rule, n in rejected["quarantine_reason"].value_counts().items():
+        print(f"Quarantined {n} rows: {rule}")
+    print(f"Quarantine: {len(rejected)} rows -> {path}")
+    df = df.reset_index(drop=True)
     validate(df)
+    quality.gate(df, "processed")  # gold must meet its contract completely
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     df.to_csv(out_path, index=False)
     print(f"Data ready: {len(df)} rows -> {out_path}")

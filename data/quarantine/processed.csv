@@ -1,0 +1,20 @@
+quarantine_rule,quarantine_reason,district_id,district,crop,province,year,season_tmax_mean,season_rain_mm,heat_days_40c,rain_anomaly,soil_ph,soil_oc,soil_clay,soil_sand,soil_nitrogen,prev_yield,prev2_yield,prev3_yield,trend_ratio,yield_t_ha
+range_by,"yield_t_ha outside [0.3, 6.0] for crop = rice",BL_Nasirabad,Nasirabad,rice,Balochistan,2022,38.107,227.79,64,179.453,8.284,4.154,19.31,49.067,0.693,3.324,3.324,3.341,1.0,0.221
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",KP_Bannu,Bannu,cotton,Khyber Pakhtunkhwa,1990,38.335,215.17,72,-20.46,7.878,8.876,26.145,37.733,0.949,0.17,0.17,0.17,1.0,0.085
+range_by,"yield_t_ha outside [10.0, 120.0] for crop = sugarcane",KP_FR_Peshawar,FR Peshawar,sugarcane,Khyber Pakhtunkhwa,1994,38.376,415.3,71,117.962,7.361,19.924,26.297,28.674,1.628,5.0,5.0,4.0,1.0,5.0
+range_by,"yield_t_ha outside [10.0, 120.0] for crop = sugarcane",KP_FR_Peshawar,FR Peshawar,sugarcane,Khyber Pakhtunkhwa,1995,37.683,332.02,47,34.682,7.361,19.924,26.297,28.674,1.628,5.0,5.0,5.0,1.0,5.0
+range_by,"yield_t_ha outside [0.3, 6.0] for crop = wheat",KP_Karak,Karak,wheat,Khyber Pakhtunkhwa,2017,25.064,239.33,3,40.631,7.658,12.699,27.788,36.933,1.207,0.485,0.461,0.472,1.052060737527115,0.293
+range_by,"yield_t_ha outside [0.3, 6.0] for crop = wheat",KP_Karak,Karak,wheat,Khyber Pakhtunkhwa,2018,25.134,243.87,1,45.171,7.658,12.699,27.788,36.933,1.207,0.293,0.485,0.461,0.6041237113402061,0.252
+range_by,"yield_t_ha outside [0.3, 6.0] for crop = wheat",KP_Karak,Karak,wheat,Khyber Pakhtunkhwa,2019,22.615,285.08,0,86.381,7.658,12.699,27.788,36.933,1.207,0.252,0.293,0.485,0.8600682593856656,0.288
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Chakwal,Chakwal,cotton,Punjab,1988,39.534,410.15,82,-64.287,7.599,11.824,26.588,34.494,0.948,0.128,0.085,0.085,1.5058823529411764,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Chakwal,Chakwal,cotton,Punjab,1989,38.537,355.14,60,-119.297,7.599,11.824,26.588,34.494,0.948,0.085,0.128,0.085,0.6640625,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Chakwal,Chakwal,cotton,Punjab,1990,38.994,451.14,79,-23.297,7.599,11.824,26.588,34.494,0.948,0.085,0.085,0.128,1.0,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Chakwal,Chakwal,cotton,Punjab,1992,37.03,444.59,48,-29.847,7.599,11.824,26.588,34.494,0.948,0.128,0.085,0.085,1.5058823529411764,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Chakwal,Chakwal,cotton,Punjab,1993,39.464,322.99,88,-151.447,7.599,11.824,26.588,34.494,0.948,0.085,0.128,0.085,0.6640625,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Jhelum,Jhelum,cotton,Punjab,1987,38.726,358.87,82,-224.481,7.632,11.205,25.932,32.386,1.002,0.128,0.128,0.106,1.0,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Jhelum,Jhelum,cotton,Punjab,1992,36.127,546.25,42,-37.101,7.632,11.205,25.932,32.386,1.002,0.128,0.128,0.128,1.0,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Jhelum,Jhelum,cotton,Punjab,1993,38.509,348.51,59,-234.841,7.632,11.205,25.932,32.386,1.002,0.085,0.128,0.128,0.6640625,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",PB_Sialkot,Sialkot,cotton,Punjab,1988,38.416,796.99,72,126.169,7.862,9.931,27.236,33.756,1.019,0.113,0.106,0.106,1.0660377358490567,0.085
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",SD_Jacobabad,Jacobabad,cotton,Sindh,1989,43.469,45.43,153,-6.62,8.189,5.826,19.468,47.27,1.391,0.17,0.255,0.34,0.6666666666666667,0.085
+range_by,"yield_t_ha outside [0.3, 6.0] for crop = rice",SD_Tando_Muhammad_Khan,Tando Muhammad Khan,rice,Sindh,2023,38.983,157.93,64,20.754,7.976,6.543,29.351,22.848,0.624,2.694,3.392,3.351,0.7942216981132075,9.037
+range_by,"yield_t_ha outside [0.1, 4.0] for crop = cotton",SD_Thatta,Thatta,cotton,Sindh,1990,38.639,127.58,49,-36.007,7.795,8.198,27.053,35.042,0.897,0.17,0.191,0.289,0.8900523560209425,0.085

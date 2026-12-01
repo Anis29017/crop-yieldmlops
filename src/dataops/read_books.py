@@ -12,6 +12,10 @@ and merges it, build_yield_labels adds them to the training data. A book with an
 check gets no CSV: its Excel shows what failed, and it is fixed in the reader or entered by
 hand.
 
+With --accept, every book that is NOT accepted (a check failed, a name is unknown, or the book
+could not be read) is also recorded in data/quarantine/books.csv with the reason (src/quality.py),
+so there is a lasting record of what was rejected and why, beyond the run's artifact.
+
 Reader per source:
   mnfsr       -> read_mnfsr   (MNFSR Crops Area & Production, district wise)
   punjab_crs  -> read_punjab  (Punjab CRS Kharif / Rabi final estimates)
@@ -31,13 +35,15 @@ import sys
 
 import pandas as pd
 
+from src import layers, quality
 from src.dataops import read_mnfsr, read_punjab, read_sindh
 from src.dataops.fetch import RUN_DIR
 
 READERS = {"mnfsr": read_mnfsr, "punjab_crs": read_punjab, "sindh_bos": read_sindh}
 
 
-def read_folder(folder, accept_dir=None, run_dir=None):
+def read_folder(folder, accept_dir=None, run_dir=None, quarantine_file=None):
+    """quarantine_file: where rejected books are recorded (only used together with accept_dir)."""
     run_dir = run_dir or folder
     results = []
     for source, reader in READERS.items():
@@ -72,8 +78,14 @@ def read_folder(folder, accept_dir=None, run_dir=None):
                         entry["accepted"] = csv
                     else:
                         entry["accepted"] = "no: a check failed or a name is unknown"
+                        if quarantine_file:
+                            quality.record_book(source, pdf, f"{entry['checks_failed']} of {entry['checks']} total "
+                                                f"checks failed; {entry['unknown_names']} unknown district names",
+                                                entry["excel"], quarantine_file)
             except Exception as e:  # report and carry on with the other books
                 entry.update({"status": f"could not read: {type(e).__name__}: {e}"})
+                if accept_dir and quarantine_file:
+                    quality.record_book(source, pdf, entry["status"], "", quarantine_file)
             results.append(entry)
     return results
 
@@ -106,7 +118,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     run_dir = os.path.expanduser(args.run_dir)
     os.makedirs(run_dir, exist_ok=True)
-    results = read_folder(args.folder, args.accept, run_dir)
+    results = read_folder(args.folder, args.accept, run_dir, layers.QUARANTINE_BOOKS if args.accept else None)
     text = summarise(results)
     print(text)
     with open(os.path.join(run_dir, "reading.md"), "w") as f:

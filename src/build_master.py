@@ -15,7 +15,7 @@ Usage:  python -m src.build_master
 
 import pandas as pd
 
-from src import layers
+from src import layers, quality
 
 LABELS_PATH = layers.YIELD_LABELS
 CLIMATE_PATH = layers.CLIMATE_FEATURES
@@ -65,7 +65,13 @@ def main():
     labels = pd.read_csv(LABELS_PATH)
     climate = pd.read_csv(CLIMATE_PATH)
     soil = pd.read_csv(SOIL_PATH)
+    # quality gate (src/quality.py): the silver inputs must meet their contracts before they are
+    # joined, and the joined table must meet its own; any problem stops the pipeline
+    points = {layers.DISTRICT_POINTS: pd.read_csv(layers.DISTRICT_POINTS)}
+    for name, table in (("yield_labels", labels), ("climate_features", climate), ("soil_features", soil)):
+        quality.gate(table, name, reference_tables=points)
     df, report = build(labels, climate, soil)
+    quality.gate(df, "master", reference_tables=points)
     df.to_csv(OUT_PATH, index=False)
     print(f"Wrote {len(df)} rows -> {OUT_PATH}")
     for k, v in report.items():

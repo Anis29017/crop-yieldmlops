@@ -13,8 +13,9 @@ name: Fetch source data
 #      data/bronze/INGEST_LOG.csv, and adds them to data/silver/climate_features.csv (src/update_climate.py);
 #   4. rebuilds gold (data/gold/processed.csv) and, if it changed, records the new data version
 #      in data/DATA_VERSIONS.csv (src/data_version.py);
-#   5. checks that no bronze file was changed (src/layers.py check);
-#   6. opens ONE pull request with whatever changed, its text listing every check.
+#   5. checks that no bronze file was changed (src/layers.py check) and that every table meets its
+#      contract (src/contracts.py check); rows and books that failed are in data/quarantine/;
+#   6. opens ONE pull request with whatever changed, its text listing every check and the quarantine.
 # The run's own outputs (report, Excel files) go to SOURCES_RUN_DIR, never into bronze.
 # Nothing reaches the model until a person reviews and merges that pull request; merging
 # then rebuilds the service (Render), which retrains the model on the new data.
@@ -70,6 +71,11 @@ jobs:
           python -m src.data_version --record "DataOps run ${{ github.run_number }}" --report "$SOURCES_RUN_DIR/report.md"
       - name: Check that no bronze file was changed
         run: python -m src.layers check
+      - name: Check every table against its contract, and list what is in quarantine
+        if: ${{ !inputs.init }}
+        run: |
+          python -m src.contracts check
+          python -m src.quality report --report "$SOURCES_RUN_DIR/report.md"
       - name: Upload the new bronze files (books, climate downloads) and the run's report
         if: always()
         uses: actions/upload-artifact@v4
@@ -91,6 +97,7 @@ jobs:
             data/silver/new_yields
             data/silver/climate_features.csv
             data/gold/processed.csv
+            data/quarantine
             data/DATA_VERSIONS.csv
           branch: dataops/source-update
           delete-branch: true

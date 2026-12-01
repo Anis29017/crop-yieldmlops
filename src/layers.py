@@ -58,6 +58,8 @@ PROCESSED_SAMPLE = os.path.join(GOLD, "processed_sample.csv")
 
 # ---------- about the data, not a layer ----------
 DATA_VERSIONS = os.path.join(DATA, "DATA_VERSIONS.csv")
+QUARANTINE_DIR = os.path.join(DATA, "quarantine")            # rows and books set aside by the quality gates
+QUARANTINE_BOOKS = os.path.join(QUARANTINE_DIR, "books.csv")
 
 # old path -> new path (for `migrate`)
 OLD_LAYOUT = {

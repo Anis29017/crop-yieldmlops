@@ -16,7 +16,7 @@ ERRORS stop the pipeline:
   E9  every row names its source book (traceability)
 
 WARNINGS are reported but do not stop it (they can be real, e.g. a flood year):
-  W1  yield outside the realistic range for the crop (prepare_data drops these rows)
+  W1  yield outside the realistic range for the crop (prepare_data quarantines these rows)
   W2  yield more than JUMP_FACTOR x higher or lower than the same district's previous year
 
 Usage:  python -m src.validate_yields     (exit code 1 if there are errors)
@@ -91,7 +91,7 @@ def validate_yield_table(df, points):
 
     for crop, (lo, hi) in YIELD_BOUNDS.items():
         rows = df[(df["crop"] == crop) & ((df["yield_t_ha"] < lo) | (df["yield_t_ha"] > hi))]
-        add(warnings, "W1", f"{crop} yield outside [{lo}, {hi}] t/ha (prepare_data drops these)", rows, KEY + ["yield_t_ha"])
+        add(warnings, "W1", f"{crop} yield outside [{lo}, {hi}] t/ha (prepare_data quarantines these)", rows, KEY + ["yield_t_ha"])
 
     prev = df[KEY + ["yield_t_ha"]].copy()
     prev["year"] = prev["year"] + 1

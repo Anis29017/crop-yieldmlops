@@ -29,7 +29,7 @@ import os
 
 import pandas as pd
 
-from src import layers
+from src import contracts, layers, quality
 from src.validate_yields import validate_or_stop
 
 YIELD_XLSX = layers.YIELD_WORKBOOK
@@ -117,10 +117,16 @@ def attach_ids(yields, points):
 
 
 def main():
+    # quality gate (src/quality.py): approved new-book rows must meet their contract before they
+    # join the workbook's rows; any problem stops the pipeline
+    new_books = contracts.load("new_yields")
+    if glob.glob(new_books["path"]):
+        quality.gate(contracts.read_table(new_books), new_books)
     raw = combine_with_new(pd.read_excel(YIELD_XLSX, sheet_name=YIELD_SHEET))
     points = pd.read_csv(POINTS_PATH)
     validate_or_stop(raw, points)
     labels = attach_ids(load_yields(df=raw), points)
+    quality.gate(labels, "yield_labels", reference_tables={POINTS_PATH: points})
     labels.to_csv(OUT_PATH, index=False)
     print(f"Wrote {len(labels)} rows -> {OUT_PATH}")
     print(
