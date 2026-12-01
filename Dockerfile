@@ -51,6 +51,10 @@ COPY data/silver/new_yields/ data/silver/new_yields/
 # as build arguments. If neither is given, the model records "unknown".
 ARG GITHUB_SHA
 ARG RENDER_GIT_COMMIT
+# The version tag of this image (e.g. v3.1), shown by /version. The release workflow
+# (.github/workflows/release.yml) passes it; other builds leave it empty.
+ARG IMAGE_TAG
+ENV IMAGE_TAG=${IMAGE_TAG}
 
 # 3. Build the training table and train the model. Any missing input stops the build.
 RUN python -m src.build_yield_labels \
@@ -66,4 +70,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen('http://localhost:' + os.getenv('PORT', '8000') + '/health', timeout=4)" || exit 1
 
 # Listen on all interfaces; hosting platforms set PORT, locally it defaults to 8000.
-CMD ["sh", "-c", "uvicorn src.app:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# APP_MODULE picks the app: the API by default; the blue-green router service on Render sets
+# APP_MODULE=src.router:app, so it runs from the same image.
+CMD ["sh", "-c", "uvicorn ${APP_MODULE:-src.app:app} --host 0.0.0.0 --port ${PORT:-8000}"]
