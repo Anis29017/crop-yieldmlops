@@ -1,0 +1,5 @@
+path,source,url,sha256,bytes,fetched_at_utc,note
+data/bronze/Pakistan_Master_Yield_1981-2025.xlsx,team_workbook,,5a3c79e9e01ae89a38db6566649e429e2fa8011cd37713d50ad6b04e2a3ceff4,3511174,2026-11-05T17:51:08+00:00,M1 hand-checked yield workbook 1981-2025; date is when it was first committed to git (ec5ad40)
+data/bronze/books/mnfsr/CAP 2024-25.pdf,mnfsr,,22c73861c13b8762823b6d006d326e3ca195fbde824391c90abe5432d42064db,3874049,,on disk before logging began; fetch time unknown
+data/bronze/books/punjab_crs/Final Kharif Estimates 2024-25.pdf,punjab_crs,,9b26779d38ad7b882ced46aec811c566c87b516497f1217f19f300a1c0befa70,1078685,,on disk before logging began; fetch time unknown
+data/bronze/books/sindh_bos/SINDH STATISTIC 2025.pdf,sindh_bos,,87cce21889c0bf370f5481ad4ccf038d5e5ca8ba33d15d06bafb45bd60465f2c,247521513,,on disk before logging began; fetch time unknown
