@@ -44,6 +44,9 @@ import httpx
 PATH = "audit/audit_log.jsonl"
 FIELDS = ["time_utc", "actor", "role", "source", "action", "target", "result", "detail", "ip"]
 GENESIS = "0" * 64  # "prev" of the first line
+# The name on every audit commit. Without it GitHub puts the name of whoever owns the key the
+# router writes with (a team member), although the person who acted is the "actor" inside the line.
+COMMIT_AUTHOR = {"name": "crop-yield audit", "email": "audit@crop-yield-mlops.invalid"}
 _lock = threading.Lock()  # one write at a time from this process
 
 
@@ -138,7 +141,8 @@ class GitHubStore:
     def write(self, text, version, message):
         """False if the file changed since it was read (someone else wrote first): read again and retry."""
         payload = {"message": message, "branch": self.branch,
-                   "content": base64.b64encode(text.encode("utf-8")).decode()}
+                   "content": base64.b64encode(text.encode("utf-8")).decode(),
+                   "author": COMMIT_AUTHOR, "committer": COMMIT_AUTHOR}
         if version:
             payload["sha"] = version
         r = self.client.put(self._url(f"contents/{PATH}"), headers=self.headers, json=payload)
