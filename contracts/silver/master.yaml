@@ -1,0 +1,37 @@
+name: master
+layer: silver
+path: data/silver/master.csv
+owner: Adeena Arif
+purpose: Yield labels joined with the climate and soil of the same district, crop and year, plus the three previous years' yields - one row per district x crop x year, before cleaning.
+built_by: src/build_master.py
+refresh: rebuilt on every pipeline run, Docker build and monthly workflow run (not kept in git)
+privacy: public data, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id, crop, year]
+references:
+  district_id: data/silver/district_points.csv
+columns:
+  district_id: {type: str}
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  district: {type: str}
+  crop: {type: str, allowed: [wheat, cotton, rice, sugarcane]}
+  year: {type: int, min: 1981, max: next_year}
+  area_ha: {type: float, gt: 0, unit: hectares}
+  production_t: {type: float, min: 0, unit: tonnes}
+  prev_yield: {type: float, nullable: true, gt: 0, unit: t/ha, note: empty in a district's first year}
+  prev2_yield: {type: float, nullable: true, gt: 0, unit: t/ha}
+  prev3_yield: {type: float, nullable: true, gt: 0, unit: t/ha}
+  season_tmax_mean: {type: float, min: -20, max: 55, unit: "°C"}
+  heat_days_40c: {type: int, min: 0, max: 366, unit: days}
+  season_rain_mm: {type: float, min: 0, max: 5000, unit: mm}
+  rain_anomaly: {type: float, unit: mm}
+  season_rh_mean: {type: float, min: 0, max: 100, unit: "%"}
+  season_solar_mean: {type: float, nullable: true, min: 0, max: 40, unit: MJ/m²/day}
+  soil_ph: {type: float, min: 3, max: 10, unit: pH}
+  soil_oc: {type: float, min: 0, unit: g/kg}
+  soil_clay: {type: float, min: 0, max: 100, unit: "%"}
+  soil_sand: {type: float, min: 0, max: 100, unit: "%"}
+  soil_nitrogen: {type: float, min: 0, unit: g/kg}
+  yield_t_ha: {type: float, min: 0, unit: t/ha}
+also_checked_by:
+  - "src/build_master.py: stops on duplicate keys in the climate or soil features"

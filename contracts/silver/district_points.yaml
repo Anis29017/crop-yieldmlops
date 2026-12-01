@@ -1,0 +1,16 @@
+name: district_points
+layer: silver
+path: data/silver/district_points.csv
+owner: Adeena Arif
+purpose: One point inside each of the 134 districts - where NASA POWER weather is requested - and the list of district_ids every other table must use.
+built_by: src/fetch_districts.py
+refresh: built once (Milestone 1); changes only with the district name table
+privacy: public place names and coordinates, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id]
+columns:
+  district_id: {type: str}
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  district: {type: str}
+  lat: {type: float, min: 23.5, max: 37.5, unit: degrees north, note: Pakistan's latitude range}
+  lon: {type: float, min: 60.5, max: 77.5, unit: degrees east, note: Pakistan's longitude range}

@@ -1,0 +1,37 @@
+name: processed
+layer: gold
+path: data/gold/processed.csv
+owner: Adeena Arif
+purpose: The model's training table - one complete row per district, crop and year with every feature and the yield; also read by the drift check and the API tests. Its SHA-256 is the data version.
+built_by: src/prepare_data.py
+refresh: rebuilt on every pipeline run, Docker build and monthly workflow run; a change gets a new line in data/DATA_VERSIONS.csv
+privacy: public data, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id, crop, year]
+references:
+  district_id: data/silver/district_points.csv
+columns:
+  district_id: {type: str}
+  district: {type: str}
+  crop: {type: str, allowed: [wheat, cotton, rice, sugarcane]}
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  year: {type: int, min: 1981, max: next_year}
+  season_tmax_mean: {type: float, min: -20, max: 55, unit: "°C"}
+  season_rain_mm: {type: float, min: 0, max: 5000, unit: mm}
+  heat_days_40c: {type: int, min: 0, max: 366, unit: days}
+  rain_anomaly: {type: float, unit: mm}
+  soil_ph: {type: float, min: 3, max: 10, unit: pH}
+  soil_oc: {type: float, min: 0, unit: g/kg}
+  soil_clay: {type: float, min: 0, max: 100, unit: "%"}
+  soil_sand: {type: float, min: 0, max: 100, unit: "%"}
+  soil_nitrogen: {type: float, min: 0, unit: g/kg}
+  prev_yield: {type: float, gt: 0, unit: t/ha}
+  prev2_yield: {type: float, gt: 0, unit: t/ha}
+  prev3_yield: {type: float, gt: 0, unit: t/ha}
+  trend_ratio: {type: float, gt: 0, note: prev_yield / prev2_yield}
+  yield_t_ha: {type: float, unit: t/ha}
+ranges_by:
+  yield_t_ha:
+    by: crop
+    ranges: {wheat: [0.3, 6.0], cotton: [0.1, 4.0], rice: [0.3, 6.0], sugarcane: [10.0, 120.0]}
+    note: the same bounds as YIELD_BOUNDS in src/prepare_data.py, which drops rows outside them

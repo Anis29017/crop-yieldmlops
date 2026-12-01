@@ -1,0 +1,27 @@
+name: new_yields
+layer: silver
+path: data/silver/new_yields/*.csv
+owner: Adeena Arif
+purpose: Rows of each new yield book that passed every check (all printed totals add up, every district name known); added to the yield labels once a person merges the pull request.
+built_by: src/dataops/read_books.py --accept (one CSV per book)
+refresh: monthly, when the Fetch source data workflow finds a new book that passes every check
+privacy: public government statistics, no personal data
+freshness: not set yet (Phase 6)
+key: [province, district, crop, year]
+columns:
+  year: {type: int, min: 1981, max: next_year}
+  crop: {type: str, allowed: [wheat, cotton, rice, sugarcane]}
+  district: {type: str}
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  area_ha: {type: float, gt: 0, unit: hectares}
+  production_t: {type: float, min: 0, unit: tonnes}
+  yield_t_ha: {type: float, min: 0, unit: t/ha}
+  note: {type: str, nullable: true}
+  correction: {type: str, nullable: true}
+  source: {type: str}
+  pdf_page: {type: str}
+  production_as_printed_000: {type: str}
+  production_unit_printed: {type: str}
+also_checked_by:
+  - "the book readers (src/dataops/read_*.py): every district adds up to the printed division / province totals"
+  - "src/validate_yields.py E1-E9 and W1-W2, when build_yield_labels adds the rows"

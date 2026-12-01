@@ -1,0 +1,17 @@
+name: districts
+layer: silver
+path: data/silver/districts.gpkg
+owner: Adeena Arif
+purpose: District boundaries (polygons), used to average CHIRPS rainfall and SoilGrids soil over each district.
+built_by: src/fetch_districts.py
+refresh: built once (Milestone 1); changes only with the district name table
+privacy: public boundaries, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id]
+references:
+  district_id: data/silver/district_points.csv
+columns:
+  district_id: {type: str}
+  province: {type: str, allowed: [Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad]}
+  district: {type: str}
+  geometry: {type: geometry}

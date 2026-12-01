@@ -1,0 +1,21 @@
+name: soil_features
+layer: silver
+path: data/silver/soil_features.csv
+owner: Adeena Arif
+purpose: Topsoil (0-30 cm) properties of each district from SoilGrids - the soil features of the model.
+built_by: src/fetch_soilgrids.py
+refresh: built once (Milestone 1); soil does not change year to year
+privacy: public soil data, no personal data
+freshness: not set yet (Phase 6)
+key: [district_id]
+references:
+  district_id: data/silver/district_points.csv
+columns:
+  district_id: {type: str}
+  soil_ph: {type: float, min: 3, max: 10, unit: pH}
+  soil_oc: {type: float, min: 0, unit: g/kg, note: organic carbon}
+  soil_clay: {type: float, min: 0, max: 100, unit: "%"}
+  soil_sand: {type: float, min: 0, max: 100, unit: "%"}
+  soil_nitrogen: {type: float, min: 0, unit: g/kg}
+also_checked_by:
+  - "src/fetch_soilgrids.py: stops if any district has no real soil pixels"
