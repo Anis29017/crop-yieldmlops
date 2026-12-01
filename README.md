@@ -13,8 +13,8 @@ versions safely.
 flowchart LR
     S[Official yield books<br/>Punjab CRS, MNFSR, Sindh BoS] -->|monthly: fetch + read + check| P[Pull request<br/>new rows + report]
     W[NASA POWER + CHIRPS] -->|monthly: new seasons| P
-    P -->|a person reviews and merges| D[data/ + DATA_VERSIONS.csv]
-    D --> B[build_yield_labels -> build_master -> prepare_data<br/>data/processed.csv]
+    P -->|a person reviews and merges| D[bronze: as received<br/>silver: cleaned, validated]
+    D --> B[build_yield_labels -> build_master -> prepare_data<br/>gold: data/gold/processed.csv]
     B --> T[train.py / retrain.py<br/>MLflow runs with data version]
     B --> X[drift.py<br/>Discord alert]
     T --> I[Docker image<br/>model trained in the build]
@@ -136,12 +136,13 @@ A model that is not updated, and not watched, gets worse exactly when the climat
 
 | Part | What it does | Where |
 |---|---|---|
-| Collect | Monthly GitHub Actions workflow checks the three official pages, downloads only new books (checked: real PDF, fingerprint recorded) | `src/dataops/fetch.py`, `sources.py`, `.github/workflows/fetch-sources.yml`, `data/sources/manifest.csv` |
+| Layers | Medallion layout: bronze keeps every source file exactly as received (append-only, SHA-256 in `INGEST_LOG.csv` / `manifest.csv`, checked by `python -m src.layers check`), silver holds the cleaned and validated tables, gold the model table. All paths come from one module | `src/layers.py`, `data/bronze/`, `data/silver/`, `data/gold/` |
+| Collect | Monthly GitHub Actions workflow checks the three official pages, downloads only new books (checked: real PDF, fingerprint recorded) | `src/dataops/fetch.py`, `sources.py`, `.github/workflows/fetch-sources.yml`, `data/bronze/manifest.csv` |
 | Read | Three readers turn each book into rows: MNFSR tables, Punjab CRS (two layouts) and the scanned Sindh book (OCR) | `src/dataops/read_mnfsr.py`, `read_punjab.py`, `read_sindh.py`, `read_books.py` |
 | Check | Every book: districts must add up to the printed division / province totals (exactly, for OCR), row totals must equal their parts, every district name must be known. Every row: 9 validation rules stop the pipeline (`validate_yields.py`); 2 more warn | `src/dataops/*`, `src/validate_yields.py` |
-| Approve | Rows of a book that passed every check go into a pull request with a report of all checks; nothing is used until a person merges it | `data/sources/new_yields/`, `src/build_yield_labels.py` |
+| Approve | Rows of a book that passed every check go into a pull request with a report of all checks; nothing is used until a person merges it | `data/silver/new_yields/`, `src/build_yield_labels.py` |
 | Climate | Each month the newest finished seasons are added from NASA POWER and CHIRPS (only the new months are downloaded) | `src/update_climate.py` |
-| Data versions | Every change of the training data gets a version (fingerprint of `data/processed.csv`), listed in `data/DATA_VERSIONS.csv`; every MLflow run and `/version` record which data and code a model was trained on | `src/data_version.py` |
+| Data versions | Every change of the training data gets a version (fingerprint of `data/gold/processed.csv`), listed in `data/DATA_VERSIONS.csv`; every MLflow run and `/version` record which data and code a model was trained on | `src/data_version.py` |
 | Drift | KS tests compare the climate and yield features of new years with the training years; a Discord alert is sent when they differ | `src/drift.py` |
 | Retrain | Retrains on the new data (moving the train / validation / test years forward) and promotes the new model only if its validation score is better; runs once a year (1 May, after the wheat statistics) or on demand | `src/retrain.py`, `.github/workflows/retrain.yml` |
 | Release | Blue-green: two version-tagged images run side by side behind a router; a switch moves all traffic only after the new version passes `/health` and a real `/predict`; rollback is one step | `src/router.py`, `src/blue_green.py`, `deploy/blue-green/` |
@@ -186,11 +187,11 @@ pip install -r requirements.txt
 
 | # | Command | Output |
 |---|---------|--------|
-| 1 | `python -m src.fetch_districts` | `data/interim/districts.gpkg`, `district_points.csv` (134 districts, HDX boundaries) |
-| 2 | `python -m src.fetch_nasa_power` | `data/interim/power_daily.csv` (daily temperature, humidity, sunlight 1981-2025) |
-| 3 | `python -m src.fetch_chirps` | `data/interim/chirps_monthly.csv` (monthly rainfall 1981-2025) |
-| 4 | `python -m src.fetch_soilgrids` | `data/interim/soil_features.csv` (0-30 cm soil, real pixels only) |
-| 5 | `python -m src.build_climate_features` | `data/interim/climate_features.csv` (per-season features) |
+| 1 | `python -m src.fetch_districts` | `data/silver/districts.gpkg`, `district_points.csv` (134 districts, HDX boundaries) |
+| 2 | `python -m src.fetch_nasa_power` | `data/silver/power_daily.csv` (daily temperature, humidity, sunlight 1981-2025) |
+| 3 | `python -m src.fetch_chirps` | `data/silver/chirps_monthly.csv` (monthly rainfall 1981-2025) |
+| 4 | `python -m src.fetch_soilgrids` | `data/silver/soil_features.csv` (0-30 cm soil, real pixels only) |
+| 5 | `python -m src.build_climate_features` | `data/silver/climate_features.csv` (per-season features) |
 
 Rain comes only from CHIRPS: NASA POWER's PRECTOTCORR jumps from 2020 onwards
 (all-district mean ~1,250 mm vs ~400 mm before) and would look like drift in the test years.
@@ -210,13 +211,13 @@ Or step by step: `python -m src.build_yield_labels`, `python -m src.build_master
 One row per district x crop x year (134 districts, wheat / rice / cotton / sugarcane, 1981-2025).
 Target: `yield_t_ha` = production / area.
 
-- **Yields:** `data/raw/Pakistan_Master_Yield_1981-2025.xlsx`, compiled by hand from PBS (1981-2009),
+- **Yields:** `data/bronze/Pakistan_Master_Yield_1981-2025.xlsx`, compiled by hand from PBS (1981-2009),
   provincial Crop Reporting Service / Development Statistics books (2009-2020) and MNFSR (2020-2025).
   Every source error found is documented in its Notes sheet.
 - **Weather:** NASA POWER daily (temperature, humidity, sunlight); **rain:** CHIRPS v2.0 monthly.
 - **Soil:** ISRIC SoilGrids 2.0, 0-30 cm, district mean of real pixels.
 - **Districts:** OCHA/HDX Pakistan boundaries (2022), matched to the yield data's districts by
-  `data/raw/district_name_table.csv`.
+  `data/silver/district_name_table.csv`.
 
 Split by year (never at random, so the model never sees the future):
 train <= 2017, validate 2018-2020 (used to choose the model), test 2021-2023 (held out; the chosen model is scored once).
@@ -278,11 +279,12 @@ src/fetch_soilgrids.py         4  soil (SoilGrids)
 src/build_climate_features.py  5  per-season weather features
 src/build_yield_labels.py      6  yields (workbook + approved new books) + district_id, validated
 src/build_master.py            7  merge yields + weather + soil + previous-year yield
-src/prepare_data.py            8  cleaning + validation -> data/processed.csv
+src/prepare_data.py            8  cleaning + validation -> data/gold/processed.csv
 src/model.py                      model wrapper (predicts change from the 3-year average)
 src/train.py                   9  training + MLflow logging (with data version) + model registry
 src/app.py                     10 FastAPI service (/health, /predict, /stats, /version)
 src/run_pipeline.py            runs 6-9 and the tests
+src/layers.py                  medallion layers: every data path, bronze append-only check
 src/validate_yields.py         yield validation rules (DataOps)
 src/dataops/                   fetch new books, read them (MNFSR, Punjab CRS, Sindh OCR) (DataOps)
 src/update_climate.py          add the newest finished seasons to the climate table (DataOps)
@@ -291,7 +293,11 @@ src/drift.py                   drift check + Discord alert
 src/retrain.py                 retraining with a promotion gate
 src/router.py, src/blue_green.py  blue-green router and switch
 deploy/blue-green/             docker compose for blue-green + its steps
-data/sources/                  manifest of known books, approved new-book rows
+data/bronze/                   as received, never edited: yield workbook, book manifest, ingest log
+                               (large downloads - books, NASA POWER, CHIRPS, SoilGrids - not in git)
+data/silver/                   cleaned and validated: approved new-book rows, yield labels, districts,
+                               climate and soil features, master table
+data/gold/                     processed.csv, the model's training table
 data/DATA_VERSIONS.csv         one line per data version
 .github/workflows/             ci.yml, fetch-sources.yml (monthly), retrain.yml (yearly)
 tests/                         unit tests (offline)
