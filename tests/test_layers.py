@@ -71,8 +71,11 @@ def test_adopt_records_old_downloads_without_a_fetch_time(tmp_path):
     root, log = tmp_path / "bronze", str(tmp_path / "bronze" / "INGEST_LOG.csv")
     (root / "nasa_power").mkdir(parents=True)
     (root / "nasa_power" / "PB_LAHORE.csv").write_text("date,T2M_MAX\n2020-01-01,18.2\n")
+    (root / "books" / "punjab_crs").mkdir(parents=True)
+    (root / "books" / "punjab_crs" / "Final Kharif Estimates 2024-25.pdf").write_bytes(b"%PDF-1.4 book")
     rows = layers.adopt(log, str(root))
-    assert len(rows) == 1 and rows[0]["fetched_at_utc"] == "" and "unknown" in rows[0]["note"]
+    assert [r["source"] for r in rows] == ["punjab_crs", "nasa_power"]
+    assert all(r["fetched_at_utc"] == "" and "unknown" in r["note"] for r in rows)
     assert layers.adopt(log, str(root)) == []  # nothing left to adopt
 
 
