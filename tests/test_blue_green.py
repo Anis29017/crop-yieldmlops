@@ -1,97 +1,243 @@
-"""Tests for the blue-green router (src/router.py) and switch (src/blue_green.py).
+"""Tests for the blue-green router (src/router.py) and release (src/blue_green.py).
 
-The two colours are stand-ins (httpx MockTransport) that answer like the real API; the
-end-to-end run with real containers is in deploy/blue-green/README.md.
+The router is tested as the real app. For the switch and the release, the two colours, the router
+and the Render API are stand-ins (httpx MockTransport) that answer like the real ones; the real
+run is the release workflow (.github/workflows/release.yml) and deploy/blue-green for Docker.
 """
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from src import blue_green as bg
 from src import router
 
 URLS = {"router": "http://router", "blue": "http://blue", "green": "http://green"}
+TOKEN = "test-token"
+IMAGE = "ghcr.io/anis29017/crop-yieldmlops"
 
 
-def fake_api(broken=(), state=None):
-    """Answers for blue and green; a colour in `broken` fails /predict. The router URL
-    answers from whichever colour is in the active file."""
-    def handler(request):
-        host = request.url.host
+class World:
+    """Blue, green, the router and the Render API, as one fake network.
+
+    broken    colours whose /predict fails (a broken model)
+    failing   Render deploy status for the colours whose deploy fails (e.g. "update_failed")"""
+
+    def __init__(self, live="blue", broken=(), failing=None, ignore_image=False):
+        self.live = live
+        self.broken = set(broken)
+        self.failing = failing or {}
+        self.ignore_image = ignore_image  # a deploy that does not really change the image
+        self.tags = {"blue": "v3.0", "green": "v3.0"}
+        self.env = {}          # environment variables set on the router service
+        self.deploys = []      # (service, image) in the order Render was asked
+        self.services = {"router": "srv-router", "blue": "srv-blue", "green": "srv-green"}
+
+    def handler(self, request):
+        host, path = request.url.host, request.url.path
+        if host == "api.render.com":
+            return self.render(request)
         if host == "router":
-            host = bg.read_active(state)
-        if request.url.path == "/health":
+            if path == "/router/status":
+                return httpx.Response(200, json={"active": self.live})
+            if path == "/router/switch":
+                if request.headers.get("X-Admin-Token") != TOKEN:
+                    return httpx.Response(401, json={"detail": "wrong or missing X-Admin-Token"})
+                self.live = httpx.Response(200, content=request.content).json()["color"]
+                return httpx.Response(200, json={"active": self.live})
+            host = self.live
+        if path == "/health":
             return httpx.Response(200, json={"status": "ok"}, headers={"X-Deploy-Color": host})
-        if request.url.path == "/predict":
-            if host in broken:
+        if path == "/predict":
+            if host in self.broken:
                 return httpx.Response(503, text="model file missing")
             return httpx.Response(200, json={"predicted_yield_t_ha": 3.65})
-        if request.url.path == "/version":
-            return httpx.Response(200, json={"registered_version": 2 if host == "green" else 1,
+        if path == "/version":
+            return httpx.Response(200, json={"image_tag": self.tags[host], "registered_version": 2,
                                              "data_version": "a1b9813dc42f", "git_commit": "abc123"})
         return httpx.Response(404)
-    return httpx.Client(transport=httpx.MockTransport(handler))
+
+    def render(self, request):
+        assert request.headers["Authorization"] == "Bearer rnd-key"
+        parts = request.url.path.split("/")  # ['', 'v1', 'services', sid, ...]
+        name = {v: k for k, v in self.services.items()}[parts[3]]
+        if request.method == "POST" and parts[4] == "deploys":
+            image = httpx.Response(200, content=request.content).json().get("imageUrl")
+            self.deploys.append((name, image))
+            if image and name in self.tags and not self.ignore_image:
+                self.tags[name] = bg.tag_of(image)
+            return httpx.Response(201, json={"id": f"dep-{len(self.deploys)}", "status": "created"})
+        if request.method == "GET" and parts[4] == "deploys":
+            return httpx.Response(200, json={"id": parts[5], "status": self.failing.get(name, "live")})
+        if request.method == "PUT" and parts[4] == "env-vars":
+            self.env[parts[5]] = httpx.Response(200, content=request.content).json()["value"]
+            return httpx.Response(200, json={"key": parts[5], "value": self.env[parts[5]]})
+        return httpx.Response(404)
+
+    def client(self):
+        return httpx.Client(transport=httpx.MockTransport(self.handler))
+
+    def render_api(self, client):
+        return bg.Render("rnd-key", self.services, client, poll_seconds=0)
 
 
 # ---------- router ----------
 
-def test_router_sends_traffic_to_the_colour_in_the_file(tmp_path, monkeypatch):
+@pytest.fixture
+def live_router(tmp_path, monkeypatch):
+    """The real router app, with fake upstreams and a token; yields (client, hosts seen, file)."""
     active = tmp_path / "active"
-    monkeypatch.setattr(router, "ACTIVE_FILE", str(active))
     seen = []
 
     def upstream(request):
         seen.append(request.url.host)
         return httpx.Response(200, json={"status": "ok"})
 
-    router.app.state.client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    monkeypatch.setattr(router, "ACTIVE_FILE", str(active))
     monkeypatch.setattr(router, "UPSTREAMS", {"blue": "http://blue", "green": "http://green"})
-    client = TestClient(router.app)
+    monkeypatch.setenv("ROUTER_ADMIN_TOKEN", TOKEN)
+    router.app.state.active = "blue"
+    router.app.state.client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
     try:
-        active.write_text("blue\n")
-        assert client.get("/health").headers["X-Deploy-Color"] == "blue"
-        active.write_text("green\n")  # the switch: no restart
-        r = client.get("/health")
-        assert r.headers["X-Deploy-Color"] == "green" and r.json() == {"status": "ok"}
-        assert seen == ["blue", "green"]
-        assert client.get("/router/status").json()["active"] == "green"
+        yield TestClient(router.app), seen, active
     finally:
         router.app.state.client = None
+        router.app.state.active = "blue"
 
 
-def test_router_defaults_to_blue_without_a_valid_file(tmp_path):
-    assert router.active_color(str(tmp_path / "missing")) == "blue"
-    (tmp_path / "bad").write_text("purple")
-    assert router.active_color(str(tmp_path / "bad")) == "blue"
+def test_router_sends_traffic_to_the_live_colour_and_switches_without_a_restart(live_router):
+    client, seen, active = live_router
+    assert client.get("/health").headers["X-Deploy-Color"] == "blue"
+    r = client.post("/router/switch", json={"color": "green"}, headers={"X-Admin-Token": TOKEN})
+    assert r.json() == {"active": "green", "previous": "blue"}
+    r = client.get("/health")
+    assert r.headers["X-Deploy-Color"] == "green" and r.json() == {"status": "ok"}
+    assert seen == ["blue", "green"]
+    assert client.get("/router/status").json()["active"] == "green"
+    assert active.read_text().strip() == "green"  # kept for the next start
+
+
+def test_only_the_token_holder_can_switch(live_router, monkeypatch):
+    client, _, _ = live_router
+    assert client.post("/router/switch", json={"color": "green"}).status_code == 401
+    assert client.post("/router/switch", json={"color": "green"}, headers={"X-Admin-Token": "guess"}).status_code == 401
+    monkeypatch.delenv("ROUTER_ADMIN_TOKEN")
+    r = client.post("/router/switch", json={"color": "green"}, headers={"X-Admin-Token": ""})
+    assert r.status_code == 403  # no token on the router: switching is off
+    assert client.post("/router/switch", json={"color": "purple"}, headers={"X-Admin-Token": TOKEN}).status_code == 422
+    assert client.get("/router/status").json()["active"] == "blue"
+
+
+def test_router_starts_from_the_file_then_the_variable_then_blue(tmp_path):
+    f = tmp_path / "active"
+    assert router.starting_color(str(f), env="") == "blue"
+    assert router.starting_color(str(f), env="green") == "green"     # Render: ACTIVE_COLOR
+    assert router.starting_color("", env="green") == "green"         # no file configured
+    f.write_text("blue\n")
+    assert router.starting_color(str(f), env="green") == "blue"      # local: the file wins
+    f.write_text("purple")
+    assert router.starting_color(str(f), env="purple") == "blue"
 
 
 # ---------- switch ----------
 
 def test_switch_moves_traffic_after_the_checks_pass(tmp_path):
-    active, history = str(tmp_path / "active"), str(tmp_path / "history.csv")
-    bg.write_active("blue", active)
-    ok, msg = bg.switch("green", fake_api(state=active), URLS, active, history, verify_tries=1)
-    assert ok and bg.read_active(active) == "green"
+    w = World()
+    history = str(tmp_path / "history.csv")
+    ok, msg = bg.switch("green", w.client(), URLS, TOKEN, history, verify_tries=1)
+    assert ok and w.live == "green" and "rollback is one step" in msg
     lines = open(history).read().splitlines()
-    assert lines[0].startswith("time_utc,from,to") and ",blue,green,2,a1b9813dc42f," in lines[1]
+    assert lines[0] == ",".join(bg.HISTORY_FIELDS) and ",blue,green,v3.0,2,a1b9813dc42f,abc123" in lines[1]
 
 
 def test_a_broken_colour_never_gets_traffic(tmp_path):
-    active, history = str(tmp_path / "active"), str(tmp_path / "history.csv")
-    bg.write_active("blue", active)
-    ok, msg = bg.switch("green", fake_api(broken={"green"}, state=active), URLS, active, history, verify_tries=1)
-    assert not ok and "NOT switched" in msg and bg.read_active(active) == "blue"
+    w = World(broken={"green"})
+    ok, msg = bg.switch("green", w.client(), URLS, TOKEN, str(tmp_path / "h.csv"), verify_tries=1)
+    assert not ok and "NOT switched" in msg and "/predict answered 503" in msg and w.live == "blue"
+
+
+def test_without_the_token_nothing_switches(tmp_path):
+    w = World()
+    ok, msg = bg.switch("green", w.client(), URLS, "wrong", str(tmp_path / "h.csv"), verify_tries=1)
+    assert not ok and "router refused (401" in msg and w.live == "blue"
 
 
 def test_rollback_is_switching_back(tmp_path):
-    active, history = str(tmp_path / "active"), str(tmp_path / "history.csv")
-    bg.write_active("green", active)
-    ok, _ = bg.switch("blue", fake_api(state=active), URLS, active, history, verify_tries=1)
-    assert ok and bg.read_active(active) == "blue"
+    w = World(live="green")
+    ok, _ = bg.switch("blue", w.client(), URLS, TOKEN, str(tmp_path / "h.csv"), verify_tries=1)
+    assert ok and w.live == "blue"
 
 
 def test_switch_to_the_live_colour_does_nothing(tmp_path):
-    active = str(tmp_path / "active")
-    bg.write_active("blue", active)
-    ok, msg = bg.switch("blue", fake_api(state=active), URLS, active, str(tmp_path / "h.csv"))
+    ok, msg = bg.switch("blue", World().client(), URLS, TOKEN, str(tmp_path / "h.csv"))
     assert ok and "already live" in msg
+
+
+def test_on_render_a_switch_is_saved_on_the_router_service(tmp_path):
+    w = World()
+    client = w.client()
+    ok, msg = bg.switch("green", client, URLS, TOKEN, str(tmp_path / "h.csv"), w.render_api(client), verify_tries=1)
+    assert ok and w.env == {"ACTIVE_COLOR": "green"}
+    assert w.deploys == [("router", None)]  # redeployed with its own image, to read ACTIVE_COLOR
+
+
+# ---------- release on Render ----------
+
+def test_release_puts_the_new_version_on_the_idle_colour_then_switches(tmp_path):
+    w = World()
+    client = w.client()
+    history = str(tmp_path / "history.csv")
+    ok, msg = bg.release(f"{IMAGE}:v3.1", client, w.render_api(client), URLS, TOKEN, history, pause=0)
+    assert ok, msg
+    assert w.deploys == [("green", f"{IMAGE}:v3.1"), ("router", None)]
+    assert w.live == "green" and w.tags == {"blue": "v3.0", "green": "v3.1"} and w.env == {"ACTIVE_COLOR": "green"}
+    assert ",blue,green,v3.1," in open(history).read()
+
+
+def test_the_next_release_goes_to_the_other_colour(tmp_path):
+    w = World(live="green")
+    client = w.client()
+    ok, _ = bg.release(f"{IMAGE}:v3.2", client, w.render_api(client), URLS, TOKEN, str(tmp_path / "h.csv"), pause=0)
+    assert ok and w.deploys[0] == ("blue", f"{IMAGE}:v3.2") and w.live == "blue"
+
+
+def test_a_failed_deploy_leaves_the_live_colour_untouched(tmp_path):
+    w = World(failing={"green": "update_failed"})
+    client = w.client()
+    ok, msg = bg.release(f"{IMAGE}:v3.1", client, w.render_api(client), URLS, TOKEN, str(tmp_path / "h.csv"), pause=0)
+    assert not ok and "update_failed" in msg and "blue stays live" in msg
+    assert w.live == "blue" and w.env == {} and w.deploys == [("green", f"{IMAGE}:v3.1")]
+
+
+def test_a_new_version_that_fails_its_checks_gets_no_traffic(tmp_path):
+    w = World(broken={"green"})
+    client = w.client()
+    ok, msg = bg.release(f"{IMAGE}:v3.1", client, w.render_api(client), URLS, TOKEN, str(tmp_path / "h.csv"),
+                         check_tries=2, pause=0)
+    assert not ok and "green gets no traffic" in msg and w.live == "blue" and w.env == {}
+
+
+def test_the_idle_colour_must_really_run_the_new_image(tmp_path):
+    w = World(ignore_image=True)  # Render says live, but green still runs v3.0
+    client = w.client()
+    ok, msg = bg.release(f"{IMAGE}:v3.1", client, w.render_api(client), URLS, TOKEN, str(tmp_path / "h.csv"),
+                         check_tries=1, pause=0)
+    assert not ok and "reports image v3.0, not the v3.1" in msg and w.live == "blue"
+
+
+def test_waiting_for_a_deploy_follows_render_until_live(monkeypatch):
+    states = iter(["build_in_progress", "update_in_progress", "live"])
+
+    def handler(request):
+        return httpx.Response(200, json={"id": "dep-1", "status": next(states)})
+
+    api = bg.Render("k", {"blue": "srv-blue"}, httpx.Client(transport=httpx.MockTransport(handler)), poll_seconds=0)
+    api.wait_live("blue", "dep-1")
+    with pytest.raises(StopIteration):
+        next(states)  # all three states were read
+
+
+def test_image_tags():
+    assert bg.tag_of(f"{IMAGE}:v3.1") == "v3.1"
+    assert bg.tag_of("localhost:5000/crop") == "latest"
+    assert bg.other("blue") == "green" and bg.other("green") == "blue"

@@ -1,66 +1,119 @@
 """Blue-green router: one public address in front of two copies of the API.
 
-  client --> router (port 8080) --> blue  (one image tag, e.g. crop-yield:v2)
-                                \\-> green (another tag, e.g. crop-yield:v3)
+  client --> router --> blue  (one image tag, e.g. ghcr.io/anis29017/crop-yieldmlops:v3.0)
+                    \\-> green (another tag, e.g. ...:v3.1)
 
-Every request goes to the ACTIVE colour, named in a small text file (ACTIVE_FILE, "blue" or
-"green"). Switching is writing the other colour into that file (src/blue_green.py does it, after
-checking the new colour works). The router reads the file on every request, so a switch takes
-effect at once, without restarting anything and without dropping requests; rolling back is
+Every request goes to the LIVE colour. The router keeps the live colour in memory and changes it
+only through POST /router/switch, which needs the secret token in ROUTER_ADMIN_TOKEN (sent as the
+X-Admin-Token header). src/blue_green.py calls it, after checking the new colour works. A switch
+takes effect at once, without restarting anything and without dropping requests; rolling back is
 switching to the old colour again, which is still running.
 
-Every response carries X-Deploy-Color, so you can see which colour answered.
-GET /router/status shows the active colour and the address of each colour.
+Where the live colour is kept, so a restart does not lose it:
+  locally (deploy/blue-green)  the file in ACTIVE_FILE, on a Docker volume; the router writes it
+                               on every switch and reads it when it starts
+  on Render                    files are wiped when a free service restarts or sleeps, so the
+                               router starts from the ACTIVE_COLOR environment variable;
+                               src/blue_green.py sets that variable through the Render API after
+                               every switch
+If neither is set, blue is live.
 
-Run (inside deploy/blue-green/docker-compose.yml):  uvicorn src.router:app --host 0.0.0.0 --port 8000
+Every response carries X-Deploy-Color, so you can see which colour answered.
+GET /router/status shows the live colour and the address of each colour.
+
+Run (inside deploy/blue-green/docker-compose.yml, or as the router service on Render):
+  uvicorn src.router:app --host 0.0.0.0 --port 8000
 """
 
+import hmac
 import os
+from typing import Literal
 
 import httpx
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Request, Response
+from pydantic import BaseModel
 
 COLORS = ("blue", "green")
-ACTIVE_FILE = os.getenv("ACTIVE_FILE", "deploy/blue-green/state/active")
-UPSTREAMS = {
-    "blue": os.getenv("BLUE_URL", "http://localhost:8001"),
-    "green": os.getenv("GREEN_URL", "http://localhost:8002"),
-}
 DEFAULT_COLOR = "blue"
+ACTIVE_FILE = os.getenv("ACTIVE_FILE", "")  # empty on Render: there the colour comes from ACTIVE_COLOR
+UPSTREAMS = {
+    "blue": os.getenv("BLUE_URL", "http://localhost:8001").rstrip("/"),
+    "green": os.getenv("GREEN_URL", "http://localhost:8002").rstrip("/"),
+}
+# A free Render service that has gone to sleep takes about a minute to answer its first request.
+UPSTREAM_TIMEOUT = 120
 # headers that describe one connection, not the content: not passed on
 # (date and server too: the router's own server adds them, so they would appear twice)
 HOP_HEADERS = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade",
                "proxy-authorization", "proxy-authenticate", "host", "content-length", "content-encoding",
                "date", "server"}
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # /docs etc. come from the active colour
-app.state.client = None  # created on first use; tests put a client with a fake transport here
 
-
-def active_color(path=None):
-    """The colour in ACTIVE_FILE; blue if the file is missing or holds anything else."""
-    try:
-        with open(path or ACTIVE_FILE) as f:
-            color = f.read().strip()
-    except OSError:
-        return DEFAULT_COLOR
+def starting_color(path=None, env=None):
+    """The live colour when the router starts: the file if it holds a colour, then the
+    ACTIVE_COLOR variable, then blue."""
+    path = ACTIVE_FILE if path is None else path
+    if path:
+        try:
+            with open(path) as f:
+                color = f.read().strip()
+            if color in COLORS:
+                return color
+        except OSError:
+            pass
+    color = (os.getenv("ACTIVE_COLOR", "") if env is None else env).strip()
     return color if color in COLORS else DEFAULT_COLOR
+
+
+def save_color(color, path):
+    """Write in one step (temporary file + rename), so a half-written file is never read."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(color + "\n")
+    os.replace(tmp, path)
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)  # /docs etc. come from the live colour
+app.state.active = starting_color()
+app.state.client = None  # created on first use; tests put a client with a fake transport here
 
 
 def _client():
     if app.state.client is None:
-        app.state.client = httpx.AsyncClient(timeout=60)
+        app.state.client = httpx.AsyncClient(timeout=UPSTREAM_TIMEOUT)
     return app.state.client
+
+
+class SwitchRequest(BaseModel):
+    color: Literal["blue", "green"]
 
 
 @app.get("/router/status")
 def status():
-    return {"active": active_color(), "upstreams": UPSTREAMS, "active_file": ACTIVE_FILE}
+    return {"active": app.state.active, "upstreams": UPSTREAMS,
+            "kept_in": ACTIVE_FILE or "ACTIVE_COLOR environment variable"}
+
+
+@app.post("/router/switch")
+def switch(body: SwitchRequest, x_admin_token: str = Header(default="")):
+    """Send all traffic to body.color. Only for whoever holds ROUTER_ADMIN_TOKEN; the checks on the
+    new colour are done by src/blue_green.py before it calls this."""
+    token = os.getenv("ROUTER_ADMIN_TOKEN", "")
+    if not token:
+        raise HTTPException(status_code=403, detail="switching is turned off: ROUTER_ADMIN_TOKEN is not set on the router")
+    if not hmac.compare_digest(x_admin_token.encode(), token.encode()):
+        raise HTTPException(status_code=401, detail="wrong or missing X-Admin-Token")
+    previous = app.state.active
+    app.state.active = body.color
+    if ACTIVE_FILE:
+        save_color(body.color, ACTIVE_FILE)
+    return {"active": body.color, "previous": previous}
 
 
 @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
 async def proxy(path: str, request: Request):
-    color = active_color()
+    color = app.state.active
     url = f"{UPSTREAMS[color]}/{path}"
     headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
     try:

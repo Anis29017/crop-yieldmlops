@@ -5,6 +5,7 @@
 #   green  :8002  -> image crop-yield:${GREEN_TAG}  (default v3)
 #
 # Build the tags first, from the project folder:  docker build -t crop-yield:<tag> .
+# Set the router's secret first (switching needs it): ROUTER_ADMIN_TOKEN=<any long random text>
 # For a new release, give the IDLE colour the new tag on the command line, e.g.
 #   BLUE_TAG=v4 docker compose -f deploy/blue-green/docker-compose.yml up -d blue
 # (or change the default after ":-" below, so the next "up" keeps it).
@@ -31,6 +32,7 @@ services:
       BLUE_URL: http://blue:8000
       GREEN_URL: http://green:8000
       ACTIVE_FILE: /state/active
+      ROUTER_ADMIN_TOKEN: ${ROUTER_ADMIN_TOKEN:?set ROUTER_ADMIN_TOKEN first: the secret needed to switch}
     volumes:
       - ./state:/state
     ports:
