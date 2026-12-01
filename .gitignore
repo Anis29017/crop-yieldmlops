@@ -13,12 +13,14 @@ mlflow.db
 models/
 *.pkl
 
-# Large downloaded caches (re-created by the fetch scripts)
-data/raw/nasa_power/
-data/raw/chirps/
-data/raw/soilgrids/
-data/raw/hdx/
-data/interim/power_daily.csv
+# Large downloads in bronze (re-created by the fetch scripts; their SHA-256 stays in
+# data/bronze/INGEST_LOG.csv and data/bronze/manifest.csv, which are in git)
+data/bronze/books/
+data/bronze/nasa_power/
+data/bronze/chirps/
+data/bronze/soilgrids/
+data/bronze/hdx/
+data/silver/power_daily.csv
 
-# Kept in git on purpose: data/raw/Pakistan_Master_Yield_1981-2025.xlsx,
-# data/raw/district_name_table.csv and the small files in data/interim/
+# Kept in git on purpose: data/bronze/Pakistan_Master_Yield_1981-2025.xlsx, the two bronze logs,
+# and the small files in data/silver/

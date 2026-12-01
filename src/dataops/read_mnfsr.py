@@ -10,7 +10,7 @@ and a "Total" row per province. Areas in '000 hectares, production in '000 tonne
 
 Steps:
   1. read every district row and province total of the 4 crops
-  2. district spellings -> our names through data/raw/district_aliases.csv
+  2. district spellings -> our names through data/silver/district_aliases.csv
      (a spelling not in our data and not in the alias file is REPORTED, never guessed)
   3. units -> hectares / tonnes (1 bale = 170.09 kg lint), yield = production / area
   4. year rule: wheat -> harvest year (2024-25 -> 2025), Kharif crops -> sowing year (2024)
@@ -19,7 +19,7 @@ Steps:
   6. write an Excel file: "All Data" (same columns as the master workbook) + "Checks"
 
 Usage:
-  python -m src.dataops.read_mnfsr <book.pdf> --out data/sources/new/mnfsr_2024-25.xlsx
+  python -m src.dataops.read_mnfsr <book.pdf> --out mnfsr_2024-25.xlsx
 """
 
 import argparse
@@ -28,6 +28,8 @@ import re
 
 import pandas as pd
 import pdfplumber
+
+from src import layers
 
 CROPS = ("wheat", "rice", "sugarcane", "cotton")
 PROVINCES = {"PUNJAB": "Punjab", "SINDH": "Sindh", "KPK": "Khyber Pakhtunkhwa", "KHYBER": "Khyber Pakhtunkhwa",
@@ -39,8 +41,8 @@ NUMBERS_ONLY = re.compile(rf"^(?:{NUM}\s*)+$")
 EDITION = re.compile(r"((?:19|20)\d{2})\s*-\s*(\d{2})\b")
 NOT_DISTRICTS = {"pakistan", "table no.", "district", "province/"}
 KG_PER_BALE = 170.09
-ALIASES = "data/raw/district_aliases.csv"
-WORKBOOK = "data/raw/Pakistan_Master_Yield_1981-2025.xlsx"
+ALIASES = layers.DISTRICT_ALIASES
+WORKBOOK = layers.YIELD_WORKBOOK
 TOTAL_TOLERANCE = 0.005  # 0.5%: the book rounds every district
 COMPARE_TOLERANCE = 0.02  # 2%: differences with our existing rows that are reported
 COLUMNS = ["year", "crop", "district", "province", "area_ha", "production_t", "yield_t_ha", "note", "correction",
@@ -232,7 +234,7 @@ def write_excel(result, out_path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Read an MNFSR district-wise book into yield rows")
     parser.add_argument("pdf")
-    parser.add_argument("--out", required=True, help="Excel file to write, e.g. data/sources/new/mnfsr_2024-25.xlsx")
+    parser.add_argument("--out", required=True, help="Excel file to write, e.g. mnfsr_2024-25.xlsx")
     args = parser.parse_args(argv)
     result = read_book(args.pdf)
     report(result, write_excel(result, args.out), args.out)

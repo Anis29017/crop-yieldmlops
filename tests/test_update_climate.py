@@ -1,6 +1,6 @@
 """Offline tests for adding new seasons to the climate table (src/update_climate.py).
 
-The existing table is the real data/interim/climate_features.csv (two districts of it);
+The existing table is the real data/silver/climate_features.csv (two districts of it);
 the downloaded weather is replaced by small daily / monthly tables.
 """
 

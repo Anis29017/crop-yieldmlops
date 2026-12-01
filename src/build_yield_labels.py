@@ -1,12 +1,12 @@
 """Step 6 - Yield labels: district crop yields with the district_id used by the weather/soil files.
 
-Input:   data/raw/Pakistan_Master_Yield_1981-2025.xlsx  (sheet "All Data": every usable
+Input:   data/bronze/Pakistan_Master_Yield_1981-2025.xlsx  (sheet "All Data": every usable
          district x crop x year yield, compiled from PBS, provincial Crop Reporting /
          Development Statistics books and MNFSR; see that workbook's Notes sheet)
-         data/sources/new_yields/*.csv  (rows read from new books by the DataOps pipeline,
+         data/silver/new_yields/*.csv  (rows read from new books by the DataOps pipeline,
          added through reviewed pull requests; same columns as "All Data")
-         data/interim/district_points.csv  (district_id for each province + district)
-Output:  data/raw/yield_labels.csv
+         data/silver/district_points.csv  (district_id for each province + district)
+Output:  data/silver/yield_labels.csv
          columns: district_id, province, district, crop, year, area_ha, production_t, yield_t_ha
 
 When the same district, crop and year is in more than one place, one row is kept:
@@ -29,13 +29,14 @@ import os
 
 import pandas as pd
 
+from src import layers
 from src.validate_yields import validate_or_stop
 
-YIELD_XLSX = "data/raw/Pakistan_Master_Yield_1981-2025.xlsx"
+YIELD_XLSX = layers.YIELD_WORKBOOK
 YIELD_SHEET = "All Data"
-POINTS_PATH = "data/interim/district_points.csv"
-NEW_DIR = "data/sources/new_yields"
-OUT_PATH = "data/raw/yield_labels.csv"
+POINTS_PATH = layers.DISTRICT_POINTS
+NEW_DIR = layers.NEW_YIELDS_DIR
+OUT_PATH = layers.YIELD_LABELS
 KEY = ["province", "district", "crop", "year"]
 CROPS = {"wheat", "rice", "cotton", "sugarcane"}
 

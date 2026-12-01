@@ -18,9 +18,10 @@ import pandas as pd
 import requests
 from scipy.stats import ks_2samp
 
+from src import layers
 from src.prepare_data import FEATURES
 
-DATA_PATH = "data/processed.csv"
+DATA_PATH = layers.PROCESSED
 REPORT_PATH = "models/drift_report.json"
 TRAIN_END = 2017
 

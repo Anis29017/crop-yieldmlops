@@ -5,7 +5,7 @@ yield labels -> merge -> prepare data -> train -> tests.
 
 Steps 1-5 (districts, NASA POWER, CHIRPS, SoilGrids, climate features) download
 data and are run separately; see the README. This script uses their outputs in
-data/interim/. If any input is missing, it stops with an error: no data is
+data/silver/. If any input is missing, it stops with an error: no data is
 generated or substituted.
 """
 

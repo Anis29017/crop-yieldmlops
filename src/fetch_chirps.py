@@ -9,9 +9,9 @@ slow, so the download times out.  Instead we ask for ONLY Pakistan's box:
   Source "chc" (fallback): one GeoTIFF per month from UCSB (gzipped, global);
       each is cropped to Pakistan right after download and only the crop is kept.
 
-Downloads are cached in data/raw/chirps/, so re-running resumes where it stopped.
+Downloads are cached in data/bronze/chirps/, so re-running resumes where it stopped.
 
-Output: data/interim/chirps_monthly.csv   columns: district_id, year, month, rain_mm
+Output: data/silver/chirps_monthly.csv   columns: district_id, year, month, rain_mm
         (rain_mm = district mean rainfall for that month, in mm)
 
 Usage:  python -m src.fetch_chirps              # IRI (recommended)
@@ -33,6 +33,8 @@ import pandas as pd
 import requests
 import shapely
 
+from src import layers
+
 START_YEAR, END_YEAR = 1981, 2025
 # Pakistan box (lon/lat) with a small margin
 LON_MIN, LON_MAX, LAT_MIN, LAT_MAX = 60.5, 78.0, 23.5, 37.5
@@ -43,9 +45,9 @@ IRI_URL = (
 )
 CHC_URL = "https://data.chc.ucsb.edu/products/CHIRPS-2.0/global_monthly/tifs/chirps-v2.0.{y}.{m:02d}.tif.gz"
 
-POLYGONS_PATH = "data/interim/districts.gpkg"
-RAW_DIR = "data/raw/chirps"
-OUT_PATH = "data/interim/chirps_monthly.csv"
+POLYGONS_PATH = layers.DISTRICTS_GPKG
+RAW_DIR = layers.CHIRPS_DIR
+OUT_PATH = layers.CHIRPS_MONTHLY
 NODATA = -9999.0
 
 
@@ -112,6 +114,7 @@ def iri_months(raw_dir):
             else f"  {a}-{b}: cached"
         )
         download(url, path)
+        layers.record_bronze(path, "chirps", url, note="IRI CHIRPS monthly, Pakistan bounding box")
         # IRI time is "months since 1960-01-01" (360-day calendar), so decode it ourselves
         ds = open_nc(xr, path)
         var = "precipitation" if "precipitation" in ds else next(iter(ds.data_vars))
@@ -157,6 +160,8 @@ def chc_months(raw_dir):
                     nod = src.nodata if src.nodata is not None else NODATA
                 arr[(arr == nod) | (arr < 0)] = NODATA
                 np.savez_compressed(crop, arr=arr, grid=grid)
+                layers.record_bronze(crop, "chirps", CHC_URL.format(y=year, m=month),
+                                     note="cropped to Pakistan from the global monthly GeoTIFF (global file not kept)")
                 os.remove(gz)
                 os.remove(tif)
                 print(f"  {year}-{month:02d}: done")

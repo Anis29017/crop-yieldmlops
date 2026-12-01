@@ -4,7 +4,7 @@ One request per district point (no API key needed). Each district is saved
 to its own CSV so the script can be stopped and re-run: finished districts
 are skipped. At the end all districts are combined into one file.
 
-Output: data/interim/power_daily.csv
+Output: data/silver/power_daily.csv
         columns: district_id, date, T2M_MAX, T2M_MIN, PRECTOTCORR, RH2M, ALLSKY_SFC_SW_DWN
 
 Usage:  python -m src.fetch_nasa_power
@@ -17,15 +17,17 @@ import time
 import pandas as pd
 import requests
 
+from src import layers
+
 API_URL = "https://power.larc.nasa.gov/api/temporal/daily/point"
 PARAMETERS = ["T2M_MAX", "T2M_MIN", "PRECTOTCORR", "RH2M", "ALLSKY_SFC_SW_DWN"]
 START = "19810101"  # Rabi 2000 wheat season starts Nov 1999
 END = "20251231"
 FILL_VALUE = -999  # POWER's code for "no data"
 
-POINTS_PATH = "data/interim/district_points.csv"
-RAW_DIR = "data/raw/nasa_power"
-OUT_PATH = "data/interim/power_daily.csv"
+POINTS_PATH = layers.DISTRICT_POINTS
+RAW_DIR = layers.NASA_POWER_DIR
+OUT_PATH = layers.POWER_DAILY
 
 PAUSE_SECONDS = 1  # be polite to the free API
 MAX_RETRIES = 4
@@ -99,6 +101,8 @@ def main():
             continue
         df.insert(0, "district_id", row.district_id)
         df.to_csv(out, index=False)
+        layers.record_bronze(out, "nasa_power", f"{API_URL}?latitude={row.lat}&longitude={row.lon}",
+                             note="POWER daily JSON saved as CSV (parsed, values unchanged)")
         time.sleep(PAUSE_SECONDS)
 
     if failed:

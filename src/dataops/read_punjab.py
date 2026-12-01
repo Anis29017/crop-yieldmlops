@@ -25,7 +25,7 @@ Everything else (units, year rule, comparison with our data, the Excel file) is 
 MNFSR reader.
 
 Usage:
-  python -m src.dataops.read_punjab <book.pdf> --out data/sources/new/punjab_kharif_2024-25.xlsx
+  python -m src.dataops.read_punjab <book.pdf> --out punjab_kharif_2024-25.xlsx
 """
 
 import argparse
@@ -433,7 +433,7 @@ def _in_book_order(tables, rows, totals):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Read a Punjab CRS Kharif or Rabi book into yield rows")
     parser.add_argument("pdf")
-    parser.add_argument("--out", required=True, help="Excel file to write, e.g. data/sources/new/punjab_kharif_2024-25.xlsx")
+    parser.add_argument("--out", required=True, help="Excel file to write, e.g. punjab_kharif_2024-25.xlsx")
     args = parser.parse_args(argv)
     result = read_book(args.pdf)
     common.report(result, common.write_excel(result, args.out), args.out)

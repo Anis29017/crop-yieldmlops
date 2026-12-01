@@ -1,4 +1,4 @@
-"""DataOps - add the newest finished crop seasons to data/interim/climate_features.csv.
+"""DataOps - add the newest finished crop seasons to data/silver/climate_features.csv.
 
 The full climate table (1981-2025) was built once in M1 by fetch_nasa_power, fetch_chirps
 and build_climate_features. This step only adds what is new, so it is quick enough to run
@@ -18,7 +18,7 @@ every month in GitHub Actions:
 
 Rows already in the table are never changed.
 
-Usage:  python -m src.update_climate              (writes data/interim/climate_features.csv)
+Usage:  python -m src.update_climate              (writes data/silver/climate_features.csv)
         python -m src.update_climate --report r.md (also appends a summary to r.md)
 """
 
@@ -26,9 +26,8 @@ import argparse
 import calendar
 import os
 import sys
-import tempfile
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 
 import geopandas as gpd
 import pandas as pd
@@ -37,10 +36,11 @@ import requests
 from src import build_climate_features as bcf
 from src import fetch_chirps as chirps_src
 from src import fetch_nasa_power as power_src
+from src import layers
 
-CLIMATE_PATH = "data/interim/climate_features.csv"
-POINTS_PATH = "data/interim/district_points.csv"
-POLYGONS_PATH = "data/interim/districts.gpkg"
+CLIMATE_PATH = layers.CLIMATE_FEATURES
+POINTS_PATH = layers.DISTRICT_POINTS
+POLYGONS_PATH = layers.DISTRICTS_GPKG
 MIN_DAYS_SHARE = 0.9  # a month counts only if NASA POWER has data for at least 90% of its days
 CHIRPS_TRIES = 4  # if the newest month is not published yet, try up to 3 months earlier
 
@@ -105,6 +105,19 @@ def fetch_power(points, start, end, session=None, pause=power_src.PAUSE_SECONDS)
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
 
 
+def save_power(power, start, end, folder=None, now=None):
+    """Keep the downloaded NASA POWER rows in bronze, as received, in a new file per download
+    (bronze is append-only, and POWER revises recent days, so a file is never overwritten)."""
+    folder = folder or layers.NASA_POWER_DIR
+    os.makedirs(folder, exist_ok=True)
+    stamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    path = os.path.join(folder, f"update_{start:%Y%m%d}_{end:%Y%m%d}_{stamp}.csv")
+    power.to_csv(path, index=False)
+    layers.record_bronze(path, "nasa_power", power_src.API_URL,
+                         note=f"daily rows {start} to {end} for every district point (update_climate)")
+    return power
+
+
 def complete_power_months(power):
     """Keep only months where NASA POWER has data for nearly every day (recent days can be missing)."""
     p = power.copy()
@@ -127,6 +140,7 @@ def fetch_chirps(start, end, districts, folder):
         path = os.path.join(folder, f"chirps_{start:%Y%m}_{y1}{m1:02d}.nc")
         try:
             chirps_src.download(url, path, timeout=300, tries=2)
+            layers.record_bronze(path, "chirps", url, note="IRI CHIRPS monthly, Pakistan bounding box (update)")
             return chirps_src.district_rows(_months_from_nc(path), districts)
         except RuntimeError as e:
             print(f"  CHIRPS up to {calendar.month_abbr[m1]} {y1} not available ({e}); trying one month earlier")
@@ -219,10 +233,10 @@ def main(argv=None, today=None):
         start, end = span
         print(f"Downloading {start} to {end}")
         points = pd.read_csv(POINTS_PATH)
-        power = complete_power_months(fetch_power(points, start, end))
+        power = complete_power_months(save_power(fetch_power(points, start, end), start, end))
         districts = gpd.read_file(POLYGONS_PATH).to_crs(epsg=4326)
-        with tempfile.TemporaryDirectory() as tmp:
-            rain = fetch_chirps(start, end, districts, tmp)
+        os.makedirs(layers.CHIRPS_DIR, exist_ok=True)
+        rain = fetch_chirps(start, end, districts, layers.CHIRPS_DIR)
         new, notes = new_rows(power, rain, climate)
         updated = append(climate, new)
         added = len(updated) - len(climate)

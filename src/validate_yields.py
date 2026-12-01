@@ -1,4 +1,4 @@
-"""DataOps - validation of the incoming yield data (data/raw/Pakistan_Master_Yield_1981-2025.xlsx).
+"""DataOps - validation of the incoming yield data (data/bronze/Pakistan_Master_Yield_1981-2025.xlsx).
 
 Runs before the yield workbook is used (build_yield_labels calls it), so a bad
 new year of data - a typo in a book, a missing column, a district spelled a new
@@ -12,7 +12,7 @@ ERRORS stop the pipeline:
   E5  area > 0 and production >= 0
   E6  yield agrees with production / area (within YIELD_TOLERANCE)
   E7  one row per province x district x crop x year
-  E8  every district matches data/interim/district_points.csv (so it gets weather and soil)
+  E8  every district matches data/silver/district_points.csv (so it gets weather and soil)
   E9  every row names its source book (traceability)
 
 WARNINGS are reported but do not stop it (they can be real, e.g. a flood year):
@@ -27,11 +27,12 @@ from datetime import date
 
 import pandas as pd
 
+from src import layers
 from src.prepare_data import CROPS, PROVINCES, YIELD_BOUNDS
 
-YIELD_XLSX = "data/raw/Pakistan_Master_Yield_1981-2025.xlsx"
+YIELD_XLSX = layers.YIELD_WORKBOOK
 YIELD_SHEET = "All Data"
-POINTS_PATH = "data/interim/district_points.csv"
+POINTS_PATH = layers.DISTRICT_POINTS
 
 REQUIRED = ["province", "district", "crop", "year", "area_ha", "production_t", "yield_t_ha", "source"]
 KEY = ["province", "district", "crop", "year"]

@@ -4,8 +4,8 @@ One row per district x crop x year (year = harvest-year label):
   wheat (Rabi):                      Nov of year-1 .. Apr of year
   cotton, rice, sugarcane (Kharif):  May .. Oct of year
 
-Inputs:  data/interim/power_daily.csv, data/interim/chirps_monthly.csv
-Output:  data/interim/climate_features.csv
+Inputs:  data/silver/power_daily.csv, data/silver/chirps_monthly.csv
+Output:  data/silver/climate_features.csv
   district_id, crop, year, season_tmax_mean, heat_days_40c, season_rain_mm,
   rain_anomaly, season_rh_mean, season_solar_mean
 
@@ -14,9 +14,11 @@ Usage:  python -m src.build_climate_features
 
 import pandas as pd
 
-POWER_PATH = "data/interim/power_daily.csv"
-CHIRPS_PATH = "data/interim/chirps_monthly.csv"
-OUT_PATH = "data/interim/climate_features.csv"
+from src import layers
+
+POWER_PATH = layers.POWER_DAILY
+CHIRPS_PATH = layers.CHIRPS_MONTHLY
+OUT_PATH = layers.CLIMATE_FEATURES
 
 # season name -> months, in order; months before the harvest year are listed first
 SEASON_MONTHS = {

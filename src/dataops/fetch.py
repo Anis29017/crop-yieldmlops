@@ -3,21 +3,23 @@
 For each source in src/dataops/sources.py:
   1. read the page that lists its books
   2. keep the links that are yield books (the source's rule)
-  3. compare them with data/sources/manifest.csv (every book already known)
+  3. compare them with data/bronze/manifest.csv (every book already known)
   4. download only the NEW books, check each is a complete PDF, record its
      SHA-256 checksum and size in the manifest
 
 Nothing is guessed or filled in: a page that cannot be reached, a page with no
 links, or a broken download is reported as such and retried on the next run.
 
-The PDFs are large, so they are saved OUTSIDE the repository (DOWNLOAD_DIR);
-only the manifest is committed. The GitHub workflow uploads them as an artifact.
+The PDFs are bronze data (src/layers.py): saved unchanged in data/bronze/books/<source>/,
+with their SHA-256 and size in data/bronze/manifest.csv. They are large, so the folder is
+not in git; the GitHub workflow keeps them as a run artifact. The run's own outputs
+(report.md, report.json) go to a separate run folder (RUN_DIR), never into bronze.
 
 Usage:
   python -m src.dataops.fetch          # find and download new books
   python -m src.dataops.fetch --init   # first run: record every book listed today as
                                        # 'known' without downloading (already used in M1)
-  python -m src.dataops.fetch --latest --dest ~/Downloads/crop-sources
+  python -m src.dataops.fetch --latest --dest ~/Downloads/crop-sources --run-dir ~/Downloads/crop-run
                                        # test: download only the NEWEST book of each source;
                                        # the manifest is not read or changed
 """
@@ -37,10 +39,12 @@ from urllib.parse import urljoin
 
 import requests
 
+from src import layers
 from src.dataops.sources import SOURCES, _name, edition, season
 
-MANIFEST = "data/sources/manifest.csv"
-DOWNLOAD_DIR = os.environ.get("SOURCES_DOWNLOAD_DIR", os.path.join(tempfile.gettempdir(), "crop-yield-sources"))
+MANIFEST = layers.MANIFEST
+DOWNLOAD_DIR = os.environ.get("SOURCES_DOWNLOAD_DIR", layers.BOOKS_DIR)
+RUN_DIR = os.environ.get("SOURCES_RUN_DIR", os.path.join(tempfile.gettempdir(), "crop-yield-run"))
 FIELDS = ["source", "edition", "season", "title", "url", "status", "sha256", "bytes", "first_seen", "note"]
 # Statuses: known = listed when the manifest was started (not downloaded)
 #           new = downloaded and checked, waiting to be read into the yield data
@@ -267,15 +271,17 @@ def main(argv=None):
     parser.add_argument("--latest", action="store_true",
                         help="test: download only the newest book of each source; manifest not changed")
     parser.add_argument("--dest", default=DOWNLOAD_DIR, help=f"where to save the PDFs (default: {DOWNLOAD_DIR})")
+    parser.add_argument("--run-dir", default=RUN_DIR, help=f"where to write report.md and report.json (default: {RUN_DIR})")
     args = parser.parse_args(argv)
     folder = os.path.expanduser(args.dest)
+    run_dir = os.path.expanduser(args.run_dir)
     report = run(init=args.init, folder=folder, newest_only=args.latest)
     text = summarise(report)
     print(text)
-    os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, "report.json"), "w") as f:
+    os.makedirs(run_dir, exist_ok=True)
+    with open(os.path.join(run_dir, "report.json"), "w") as f:
         json.dump(report, f, indent=2)
-    with open(os.path.join(folder, "report.md"), "w") as f:
+    with open(os.path.join(run_dir, "report.md"), "w") as f:
         f.write(text + "\n")
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
