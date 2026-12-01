@@ -37,6 +37,8 @@ jobs:
           python -m src.build_yield_labels
           python -m src.build_master
           python -m src.prepare_data
+      - name: Check the gold table against the last trusted version (fails on a large, unapproved change)
+        run: python -m src.compare_gold
       - name: Train the model
         run: python -m src.train
       - name: Check the model file exists
