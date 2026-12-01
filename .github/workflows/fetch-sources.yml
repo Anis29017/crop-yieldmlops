@@ -12,7 +12,9 @@ name: Fetch source data
 #   3. downloads the newest finished crop seasons (NASA POWER + CHIRPS) into bronze, recorded in
 #      data/bronze/INGEST_LOG.csv, and adds them to data/silver/climate_features.csv (src/update_climate.py);
 #   4. rebuilds gold (data/gold/processed.csv) and, if it changed, records the new data version
-#      in data/DATA_VERSIONS.csv (src/data_version.py);
+#      in data/DATA_VERSIONS.csv (src/data_version.py) and compares it with the last trusted
+#      version (src/compare_gold.py); a large change is marked BLOCK in the pull request text, and
+#      CI on the pull request fails until a person approves it in data/APPROVED_CHANGES.csv;
 #   5. checks that no bronze file was changed (src/layers.py check) and that every table meets its
 #      contract (src/contracts.py check); rows and books that failed are in data/quarantine/;
 #   6. opens ONE pull request with whatever changed, its text listing every check and the quarantine.
@@ -69,6 +71,7 @@ jobs:
           python -m src.build_master
           python -m src.prepare_data
           python -m src.data_version --record "DataOps run ${{ github.run_number }}" --report "$SOURCES_RUN_DIR/report.md"
+          python -m src.compare_gold --warn-only --report "$SOURCES_RUN_DIR/report.md"
       - name: Check that no bronze file was changed
         run: python -m src.layers check
       - name: Check every table against its contract, and list what is in quarantine

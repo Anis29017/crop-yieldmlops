@@ -8,7 +8,8 @@ build is repeatable (the same inputs give the same file), so a version also pins
 
 Three places use it:
   1. data/DATA_VERSIONS.csv (in git): one line per data version - date, version, rows,
-     newest year per crop, the fingerprint of every input file, and why it changed.
+     newest year, rows and mean yield per crop, the fingerprint of every input file, and why
+     it changed. src/compare_gold.py compares a new gold table with these numbers.
      The monthly DataOps workflow adds a line in its pull request when the data changes,
      so every data version is reviewed and kept in the git history.
   2. MLflow: every training run logs the data version, the git commit and the row count,
@@ -49,6 +50,7 @@ INPUTS = [
 ]
 CROPS = ["wheat", "rice", "cotton", "sugarcane"]
 COLUMNS = ["date", "data_version", "rows", "first_year"] + [f"newest_{c}" for c in CROPS] + \
+          [f"rows_{c}" for c in CROPS] + [f"mean_yield_{c}" for c in CROPS] + \
           ["new_book_files", "inputs_sha256", "reason"]
 
 
@@ -94,6 +96,7 @@ def describe(processed=PROCESSED, patterns=INPUTS):
         "first_year": int(df["year"].min()),
         "newest_year": {c: int(newest[c]) for c in CROPS if c in newest},
         "rows_per_crop": {c: int(n) for c, n in df["crop"].value_counts().sort_index().items()},
+        "mean_yield_per_crop": {c: round(float(m), 4) for c, m in df.groupby("crop")["yield_t_ha"].mean().items()},
         "new_book_files": sum(1 for f in files if "new_yields" in f),
         "inputs": files,
         "inputs_sha256": hashlib.sha256("".join(f"{k}:{v}\n" for k, v in sorted(files.items())).encode())
@@ -133,8 +136,11 @@ def record(reason, processed=PROCESSED, versions=VERSIONS, patterns=INPUTS, toda
     line = {"date": (today or datetime.now(timezone.utc).date()).isoformat(), "data_version": info["data_version"],
             "rows": info["rows"], "first_year": info["first_year"],
             **{f"newest_{c}": info["newest_year"].get(c) for c in CROPS},
+            **{f"rows_{c}": info["rows_per_crop"].get(c) for c in CROPS},
+            **{f"mean_yield_{c}": info["mean_yield_per_crop"].get(c) for c in CROPS},
             "new_book_files": info["new_book_files"], "inputs_sha256": info["inputs_sha256"], "reason": reason}
-    out = pd.concat([old, pd.DataFrame([line])], ignore_index=True)[COLUMNS]
+    new = pd.DataFrame([line])
+    out = (pd.concat([old, new], ignore_index=True) if len(old) else new)[COLUMNS]  # no concat with an empty table
     out.to_csv(versions, index=False)
     return line
 

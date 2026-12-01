@@ -139,6 +139,7 @@ A model that is not updated, and not watched, gets worse exactly when the climat
 | Layers | Medallion layout: bronze keeps every source file exactly as received (append-only, SHA-256 in `INGEST_LOG.csv` / `manifest.csv`, checked by `python -m src.layers check`), silver holds the cleaned and validated tables, gold the model table. All paths come from one module | `src/layers.py`, `data/bronze/`, `data/silver/`, `data/gold/` |
 | Contracts | Every table in bronze, silver and gold has a written contract: purpose, owner, refresh, privacy, columns with types, allowed values and physical limits, unique key, and the districts it must match. `python -m src.contracts check` checks every table against its contract, and CI runs the same check on the real data | `contracts/`, `src/contracts.py` |
 | Quality gates | Data moves to the next layer only if it meets its contract: a table with missing columns or duplicate keys stops the pipeline; single bad rows (e.g. a yield outside the plausible range for its crop) are set aside in `data/quarantine/` with the rule they broke instead of being dropped silently, and rejected books are recorded too. Today 19 rows are in quarantine; the gold table is unchanged | `src/quality.py`, `data/quarantine/` |
+| Gold check | Before a new gold table is used it is compared, per crop, with the last trusted version (newest year, rows, mean yield). A normal yearly update (+3% rows, under 1% yield change) passes; rows growing over 5% or yield moving over 2% are flagged in the pull request; a lost year, fewer rows, rows growing over 10% or yield moving over 5% make CI fail until a person approves the change in `data/APPROVED_CHANGES.csv` | `src/compare_gold.py`, `contracts/gold/processed.yaml` |
 | Collect | Monthly GitHub Actions workflow checks the three official pages, downloads only new books (checked: real PDF, fingerprint recorded) | `src/dataops/fetch.py`, `sources.py`, `.github/workflows/fetch-sources.yml`, `data/bronze/manifest.csv` |
 | Read | Three readers turn each book into rows: MNFSR tables, Punjab CRS (two layouts) and the scanned Sindh book (OCR) | `src/dataops/read_mnfsr.py`, `read_punjab.py`, `read_sindh.py`, `read_books.py` |
 | Check | Every book: districts must add up to the printed division / province totals (exactly, for OCR), row totals must equal their parts, every district name must be known. Every row: 9 validation rules stop the pipeline (`validate_yields.py`); 2 more warn | `src/dataops/*`, `src/validate_yields.py` |
@@ -289,6 +290,7 @@ src/run_pipeline.py            runs 6-9 and the tests
 src/layers.py                  medallion layers: every data path, bronze append-only check
 src/contracts.py               data contracts: loads contracts/ and checks each table against its contract
 src/quality.py                 quality gates between the layers, and the quarantine
+src/compare_gold.py            new gold table against the last trusted version (block / flag)
 src/validate_yields.py         yield validation rules (DataOps)
 src/dataops/                   fetch new books, read them (MNFSR, Punjab CRS, Sindh OCR) (DataOps)
 src/update_climate.py          add the newest finished seasons to the climate table (DataOps)
@@ -304,6 +306,7 @@ data/silver/                   cleaned and validated: approved new-book rows, yi
 data/gold/                     processed.csv, the model's training table
 data/DATA_VERSIONS.csv         one line per data version
 data/quarantine/               rows and books set aside by the quality gates, with the rule they broke
+data/APPROVED_CHANGES.csv      data versions a person approved despite a large change (who, when, why)
 contracts/                     one data contract per table, by layer (bronze/, silver/, gold/)
 .github/workflows/             ci.yml, fetch-sources.yml (monthly), retrain.yml (yearly)
 tests/                         unit tests (offline)

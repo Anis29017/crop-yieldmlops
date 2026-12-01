@@ -35,3 +35,12 @@ ranges_by:
     by: crop
     ranges: {wheat: [0.3, 6.0], cotton: [0.1, 4.0], rice: [0.3, 6.0], sugarcane: [10.0, 120.0]}
     note: the same bounds as YIELD_BOUNDS in src/prepare_data.py, which drops rows outside them
+change_limits:
+  # src/compare_gold.py: a new gold table against the last trusted version (the last line of
+  # data/DATA_VERSIONS.csv with another data version), per crop. A normal yearly update adds about
+  # 3% rows per crop and moves the mean yield by under 1% (measured on the 2024/2025 seasons).
+  # A block makes CI fail until a person approves that data version in data/APPROVED_CHANGES.csv.
+  newest_year_back: block        # a crop's newest year moves backwards: data was lost
+  rows_decrease: block           # a crop has fewer rows than before: data was lost
+  rows_increase_pct: {flag: 5, block: 10}
+  mean_yield_change_pct: {flag: 2, block: 5}
