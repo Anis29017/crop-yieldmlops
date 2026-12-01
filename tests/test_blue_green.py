@@ -128,6 +128,28 @@ def test_only_the_token_holder_can_switch(live_router, monkeypatch):
     assert client.get("/router/status").json()["active"] == "blue"
 
 
+def test_router_answers_are_readable_whatever_compression_the_caller_accepts(tmp_path, monkeypatch):
+    """Render's front end tells the router it accepts brotli. If that were passed on, blue would
+    answer in brotli, which httpx cannot unpack here, and the caller would get raw bytes."""
+    asked = []
+
+    def upstream(request):
+        asked.append(request.headers.get("accept-encoding", ""))
+        if "br" in asked[-1]:
+            return httpx.Response(200, content=b"\x1b\x10\x00\xf8\xa5@\xc2", headers={"content-encoding": "br"})
+        return httpx.Response(200, json={"status": "ok"})
+
+    monkeypatch.setattr(router, "UPSTREAMS", {"blue": "http://blue", "green": "http://green"})
+    router.app.state.active = "blue"
+    router.app.state.client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    try:
+        r = TestClient(router.app).get("/health", headers={"Accept-Encoding": "gzip, br"})
+    finally:
+        router.app.state.client = None
+    assert "br" not in asked[0]
+    assert r.json() == {"status": "ok"}
+
+
 def test_router_starts_from_the_file_then_the_variable_then_blue(tmp_path):
     f = tmp_path / "active"
     assert router.starting_color(str(f), env="") == "blue"

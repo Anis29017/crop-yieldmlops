@@ -47,6 +47,11 @@ UPSTREAM_TIMEOUT = 120
 HOP_HEADERS = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade",
                "proxy-authorization", "proxy-authenticate", "host", "content-length", "content-encoding",
                "date", "server"}
+# Not passed on to blue or green either: the caller's list of compressions it accepts. httpx
+# sends its own list (only what it can unpack) and hands the router the unpacked answer. Passed
+# on, Render's front end asks for brotli, which httpx cannot unpack here, and the caller gets
+# compressed bytes with no label saying so (curl: "Binary output can mess up your terminal").
+REQUEST_ONLY = {"accept-encoding"}
 
 
 def starting_color(path=None, env=None):
@@ -115,7 +120,7 @@ def switch(body: SwitchRequest, x_admin_token: str = Header(default="")):
 async def proxy(path: str, request: Request):
     color = app.state.active
     url = f"{UPSTREAMS[color]}/{path}"
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS | REQUEST_ONLY}
     try:
         upstream = await _client().request(request.method, url, params=request.query_params,
                                            content=await request.body(), headers=headers)
