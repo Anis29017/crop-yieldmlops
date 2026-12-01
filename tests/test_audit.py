@@ -93,6 +93,7 @@ class FakeGitHub:
                 self.sha = f"s{len(self.commits)}x"  # someone else's write moved the file on
                 return httpx.Response(409)
             assert body["branch"] == "audit-log" and body.get("sha") == self.sha
+            assert body["author"] == body["committer"] == audit.COMMIT_AUTHOR  # not the key owner's name
             self.text = base64.b64decode(body["content"]).decode()
             self.sha = f"s{len(self.commits) + 1}"
             self.commits.append(body["message"])
