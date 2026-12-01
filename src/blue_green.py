@@ -33,6 +33,7 @@ Environment variables:
 
 import argparse
 import csv
+import getpass
 import os
 import sys
 import time
@@ -187,8 +188,15 @@ def served_by(client, urls=URLS, tries=5, pause=1):
 
 # ---------- switch and release ----------
 
+def actor():
+    """Who this switch is for, for the audit trail: the GitHub user who started the workflow, or the
+    person running the command (AUDIT_ACTOR overrides both)."""
+    return os.getenv("AUDIT_ACTOR") or os.getenv("GITHUB_ACTOR") or getpass.getuser()
+
+
 def _tell_router(color, client, urls, token):
-    r = client.post(f"{urls['router']}/router/switch", json={"color": color}, headers={"X-Admin-Token": token})
+    r = client.post(f"{urls['router']}/router/switch", json={"color": color},
+                    headers={"X-Admin-Token": token, "X-Actor": actor()})
     return r.status_code == 200, f"{r.status_code} {r.text[:200]}"
 
 

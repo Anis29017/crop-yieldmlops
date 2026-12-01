@@ -1,52 +1,50 @@
-version: "3"
-
+# Blue-green deployment of the crop yield API (see deploy/blue-green/README.md).
+#
+#   router :8080  -> the live colour (named in state/active)
+#   blue   :8001  -> image crop-yield:${BLUE_TAG}   (default v2)
+#   green  :8002  -> image crop-yield:${GREEN_TAG}  (default v3)
+#
+# Build the tags first, from the project folder:  docker build -t crop-yield:<tag> .
+# Set the router's secret first (switching needs it): ROUTER_ADMIN_TOKEN=<any long random text>
+# For a new release, give the IDLE colour the new tag on the command line, e.g.
+#   BLUE_TAG=v4 docker compose -f deploy/blue-green/docker-compose.yml up -d blue
+# (or change the default after ":-" below, so the next "up" keeps it).
 services:
-    HostA:
-        image: handsonsecurity/seed-ubuntu:large
-        container_name: A-10.9.0.5
-        tty: true
-        cap_add:
-                - ALL
-        networks:
-            net-10.9.0.0:
-                ipv4_address: 10.9.0.5
-        command: bash -c "
-                      /etc/init.d/openbsd-inetd start &&
-                      tail -f /dev/null
-                 "
-                  
-    HostB:
-        image: handsonsecurity/seed-ubuntu:large
-        container_name: B-10.9.0.6
-        tty: true
-        cap_add:
-                - ALL
-        networks:
-            net-10.9.0.0:
-                ipv4_address: 10.9.0.6
+  blue:
+    image: crop-yield:${BLUE_TAG:-v2}
+    environment:
+      DEPLOY_COLOR: blue
+    ports:
+      - "8001:8000"
 
-        command: bash -c "
-                      /etc/init.d/openbsd-inetd start &&
-                      tail -f /dev/null
-                 "
+  green:
+    image: crop-yield:${GREEN_TAG:-v3}
+    environment:
+      DEPLOY_COLOR: green
+    ports:
+      - "8002:8000"
 
-    HostM:
-        image: handsonsecurity/seed-ubuntu:large
-        container_name: M-10.9.0.105
-        tty: true
-        cap_add:
-                - ALL
-        privileged: true
-        volumes:
-                - ./volumes:/volumes
-        networks:
-            net-10.9.0.0:
-                ipv4_address: 10.9.0.105
-
-networks:
-    net-10.9.0.0:
-        name: net-10.9.0.0
-        ipam:
-            config:
-                - subnet: 10.9.0.0/24
-
+  router:
+    # any image built from a commit that has src/router.py (the newest tag is fine)
+    image: crop-yield:${ROUTER_TAG:-v3}
+    command: ["uvicorn", "src.router:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      BLUE_URL: http://blue:8000
+      GREEN_URL: http://green:8000
+      ACTIVE_FILE: /state/active
+      ROUTER_ADMIN_TOKEN: "${ROUTER_ADMIN_TOKEN:?set ROUTER_ADMIN_TOKEN first, the secret needed to switch}"
+      # the operations page (/admin, src/admin.py): users and roles, and the secret that signs sign-ins
+      # (make a user entry with: python -m src.rbac user NAME ROLE); without them the page is off
+      RBAC_USERS: ${RBAC_USERS:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      # audit trail (src/audit.py): kept on the volume, so it outlives the containers
+      AUDIT_FILE: /state/audit_log.jsonl
+    volumes:
+      - ./state:/state
+    ports:
+      - "8080:8000"
+    depends_on:
+      blue:
+        condition: service_healthy
+      green:
+        condition: service_healthy

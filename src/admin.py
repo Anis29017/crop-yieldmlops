@@ -14,6 +14,9 @@ refused if called directly (403). The switch uses the same checks as a release
 Needs on the router: RBAC_USERS and SESSION_SECRET (without them the page says it is off);
 on Render also RENDER_API_KEY and RENDER_ROUTER_ID, so a switch made here survives a restart.
 The sign-in cookie is sent only to /admin paths, so it never reaches blue or green.
+
+Every sign-in (also a failed one), sign-out, check, switch and refused action is added to the
+audit trail (src/audit.py); operators and admins see its newest lines here.
 """
 
 import html
@@ -25,13 +28,13 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.concurrency import run_in_threadpool
 
-from src import blue_green, rbac
+from src import audit, blue_green, rbac
 
 routes = APIRouter()
 COOKIE_PATH = "/admin"
 ROLE_TEXT = {
     "viewer": "see which colour is live and what each colour runs",
-    "operator": "the above, and run the checks on both colours",
+    "operator": "the above, run the checks on both colours, and read the audit trail",
     "admin": "the above, switch the live colour (also the rollback), and see the users",
 }
 
@@ -63,6 +66,19 @@ async def form(request):
     return {k: v[0] for k, v in parse_qs((await request.body()).decode()).items()}
 
 
+def ip(request):
+    """The caller's address (Render passes it in X-Forwarded-For)."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "")
+
+
+async def log(request, actor, action, result, target="", detail="", role=""):
+    """Add a line to the audit trail; returns "" or a warning for the page if it was not written."""
+    line = await run_in_threadpool(audit.record, actor, action, result, target, detail, role,
+                                   "operations page", ip(request))
+    return "" if line else "\n(Warning: this was NOT written to the audit trail; see the router's log.)"
+
+
 def back(msg=""):
     return RedirectResponse(f"/admin?msg={quote(msg)}" if msg else "/admin", status_code=303)
 
@@ -72,9 +88,12 @@ def off():
                 "<h1>Operations page is off</h1><p>Set RBAC_USERS and SESSION_SECRET on the router to turn it on.</p>")
 
 
-def denied(name, role, action):
+async def denied(request, me, action, what):
+    """Refuse (403) and record the attempt: `action` is the audit name, `what` the words for the page."""
+    name, role = me
+    await log(request, name, action, "denied (403)", role=role, detail=f"role {role} may not {what}")
     r = page("Not allowed", f"<h1>Not allowed</h1><p>{html.escape(name)} ({html.escape(role)}) may not "
-             f"{html.escape(action)}.</p><p><a href='/admin'>Back</a></p>")
+             f"{html.escape(what)}.</p><p><a href='/admin'>Back</a></p>")
     r.status_code = 403
     return r
 
@@ -100,7 +119,9 @@ async def login(request: Request):
     name = f.get("username", "")
     role = await run_in_threadpool(rbac.authenticate, name, f.get("password", ""))
     if role is None:
+        await log(request, name[:64], "sign in", "refused", detail="wrong user name or password")
         return RedirectResponse(f"/admin/login?msg={quote('Wrong user name or password.')}", status_code=303)
+    await log(request, name, "sign in", "ok", role=role)
     r = back()
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     r.set_cookie(rbac.COOKIE, rbac.make_session(name), max_age=rbac.SESSION_HOURS * 3600, path=COOKIE_PATH,
@@ -109,7 +130,10 @@ async def login(request: Request):
 
 
 @routes.post("/admin/logout")
-def logout():
+async def logout(request: Request):
+    me = who(request)
+    if me:
+        await log(request, me[0], "sign out", "ok", role=me[1])
     r = RedirectResponse("/admin/login", status_code=303)
     r.delete_cookie(rbac.COOKIE, path=COOKIE_PATH)
     return r
@@ -162,9 +186,25 @@ async def dashboard(request: Request, msg: str = ""):
     if rbac.allowed(role, "view_users"):
         users = "".join(f"<tr><td>{html.escape(n)}</td><td>{u['role']}</td></tr>" for n, u in sorted(rbac.users().items()))
         body.append(f"<h2>Users</h2><table><tr><th>User</th><th>Role</th></tr>{users}</table>")
+    if rbac.allowed(role, "view_audit"):
+        body.append(await audit_section())
     roles = "".join(f"<tr><td>{r}</td><td>{ROLE_TEXT[r]}</td></tr>" for r in rbac.ROLES)
     body.append(f"<h2>Roles</h2><table><tr><th>Role</th><th>May</th></tr>{roles}</table>")
     return page("Operations", "".join(body))
+
+
+async def audit_section(n=15):
+    lines, problems = await run_in_threadpool(audit.recent, n)
+    if lines is None:
+        return f"<h2>Audit trail</h2><p class='msg'>{html.escape(problems[0])}</p>"
+    state = "chain intact: no line changed, removed or moved" if not problems else "CHAIN BROKEN: " + "; ".join(problems)
+    rows = "".join(
+        "<tr>" + "".join(f"<td>{html.escape(str(r.get(k, '')))}</td>"
+                         for k in ("time_utc", "actor", "role", "source", "action", "target", "result")) + "</tr>"
+        for r in lines)
+    return (f"<h2>Audit trail (newest {n})</h2><p>{html.escape(state)}. Kept in "
+            f"{html.escape(audit.store().where())}</p><table><tr><th>Time (UTC)</th><th>Who</th><th>Role</th>"
+            f"<th>From</th><th>Action</th><th>Target</th><th>Result</th></tr>{rows}</table>")
 
 
 # ---------- actions ----------
@@ -184,9 +224,11 @@ async def run_checks(request: Request):
     if me is None:
         return RedirectResponse("/admin/login", status_code=303)
     if not rbac.allowed(me[1], "run_checks"):
-        return denied(*me, "run the checks")
+        return await denied(request, me, "checks", "run the checks")
     results = await run_in_threadpool(_checks)
-    return back("\n".join(f"{c}: {'ready' if not p else 'NOT ready: ' + '; '.join(p)}" for c, p in results.items()))
+    text = "\n".join(f"{c}: {'ready' if not p else 'NOT ready: ' + '; '.join(p)}" for c, p in results.items())
+    result = "all ready" if not any(results.values()) else "problems found"
+    return back(text + await log(request, me[0], "checks", result, "both", text.replace("\n", "; "), me[1]))
 
 
 def save_on_render(color):
@@ -224,10 +266,13 @@ async def switch(request: Request):
     if me is None:
         return RedirectResponse("/admin/login", status_code=303)
     if not rbac.allowed(me[1], "switch"):
-        return denied(*me, "switch the live colour")
+        return await denied(request, me, "switch", "switch the live colour")
     target = (await form(request)).get("color")
     if target not in blue_green.COLORS:
         return back("Unknown colour.")
     if target == request.app.state.active:
         return back(f"{target} is already live; nothing to do.")
-    return back(await run_in_threadpool(_switch, target))
+    live = request.app.state.active
+    msg = await run_in_threadpool(_switch, target)
+    result = "ok" if msg.startswith("Switched") else "refused"
+    return back(msg + await log(request, me[0], "switch", result, f"{live}->{target}", msg, me[1]))
