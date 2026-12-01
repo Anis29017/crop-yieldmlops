@@ -21,4 +21,5 @@ which other table its districts must exist in.
 | `references` | a column whose values must exist in another table |
 | `columns` | each column: `type` (int, float, str, date, datetime), `nullable` (default false), `allowed`, `min`, `max`, `gt` (greater than), `pattern`, `unit`, `note` |
 | `ranges_by` | a range that depends on another column (yield per crop) |
+| `change_limits` | (gold only) how much the table may change against the last trusted version before it is flagged or blocked (`src/compare_gold.py`) |
 | `also_checked_by` | rules enforced elsewhere in the code |
