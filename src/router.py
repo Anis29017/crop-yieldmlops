@@ -33,6 +33,8 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from src import admin
+
 COLORS = ("blue", "green")
 DEFAULT_COLOR = "blue"
 ACTIVE_FILE = os.getenv("ACTIVE_FILE", "")  # empty on Render: there the colour comes from ACTIVE_COLOR
@@ -52,6 +54,9 @@ HOP_HEADERS = {"connection", "keep-alive", "transfer-encoding", "te", "trailer",
 # on, Render's front end asks for brotli, which httpx cannot unpack here, and the caller gets
 # compressed bytes with no label saying so (curl: "Binary output can mess up your terminal").
 REQUEST_ONLY = {"accept-encoding"}
+# The sign-in cookie of the operations page (src/admin.py) is sent only to /admin paths; any other
+# cookie is not passed on either: blue and green use none.
+REQUEST_ONLY |= {"cookie"}
 
 
 def starting_color(path=None, env=None):
@@ -110,10 +115,21 @@ def switch(body: SwitchRequest, x_admin_token: str = Header(default="")):
     if not hmac.compare_digest(x_admin_token.encode(), token.encode()):
         raise HTTPException(status_code=401, detail="wrong or missing X-Admin-Token")
     previous = app.state.active
-    app.state.active = body.color
-    if ACTIVE_FILE:
-        save_color(body.color, ACTIVE_FILE)
+    set_active(body.color)
     return {"active": body.color, "previous": previous}
+
+
+def set_active(color):
+    """Send all traffic to `color` from the next request on (and keep it in ACTIVE_FILE if set).
+    The token endpoint above and the operations page (src/admin.py) both switch through here."""
+    app.state.active = color
+    if ACTIVE_FILE:
+        save_color(color, ACTIVE_FILE)
+
+
+# The operations page (/admin), with sign-in and roles: added before the catch-all below, which
+# would otherwise send /admin to blue or green.
+app.include_router(admin.routes)
 
 
 @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
