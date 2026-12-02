@@ -1,16 +1,14 @@
-"""Automated annual / drift-triggered retraining with fair promotion gate & Discord alerts.
+"""Phase 6B - Automated annual / drift-triggered retraining with promotion gate.
 
 Workflow:
-1. Optionally check per-crop drift first (when --check-drift is passed). If no
-   drift is detected and --force is not set, skip retraining cleanly.
-2. Compute expanding train / val / test windows from the latest available year.
-3. Train candidate models on the updated training window and pick the best one
-   on `val_score`.
-4. Score the currently deployed model (`models/model.pkl`) on the EXACT SAME
-   validation & test windows so the comparison is strictly apples-to-apples.
-5. Promote (register new MLflow version + update `models/model.pkl` and
-   `models/best_run.json`) ONLY if `new_val_score < current_val_score`.
-6. Post a summary alert to Discord when `DISCORD_WEBHOOK_URL` is configured.
+1. Optionally check drift first (when --check-drift is passed). If no drift is
+   detected and --force is not set, skip retraining cleanly.
+2. Train candidate models on the updated training window and evaluate on the
+   validation window using the same `val_score` metric as src/train.py.
+3. Compare the best candidate against the currently active model in
+   models/best_run.json (and MLflow Model Registry).
+4. Promote (register new MLflow version + update models/model.pkl and
+   models/best_run.json) ONLY if `new_val_score < current_val_score`.
 """
 
 import argparse
@@ -18,16 +16,14 @@ import json
 import os
 import pickle
 import shutil
-import sys
 from datetime import datetime, timezone
 
 import mlflow
 import pandas as pd
-import requests
 
 from src import data_version
 from src.drift import run_drift_check
-from src.prepare_data import CROPS, FEATURES, TARGET
+from src.prepare_data import FEATURES, TARGET
 from src.train import (
     BEST_RUN_PATH,
     CANDIDATES,
@@ -64,46 +60,13 @@ def compute_expanding_splits(df: pd.DataFrame, val_years: int = 3, test_years: i
 
 
 def load_current_best_score(best_run_path: str = BEST_RUN_PATH) -> float | None:
-    """Read current production model's recorded validation score if available."""
+    """Read current production model's validation score if available."""
     if not os.path.exists(best_run_path):
         return None
     with open(best_run_path) as f:
         data = json.load(f)
     score = data.get("val_score")
     return float(score) if score is not None else None
-
-
-def evaluate_current_model(
-    val_df: pd.DataFrame,
-    test_df: pd.DataFrame,
-    model_path: str = MODEL_PATH,
-    best_run_path: str = BEST_RUN_PATH,
-) -> tuple[float | None, dict | None]:
-    """Score the existing production model on the exact same val/test windows.
-
-    If `model_path` exists on disk, loads it and computes fresh metrics on
-    `val_df` and `test_df` for a fair same-window comparison. Falls back to
-    `best_run_path['val_score']` when no model pickle is present on disk.
-    """
-    if os.path.exists(model_path):
-        with open(model_path, "rb") as f:
-            current_model = pickle.load(f)
-        cur_val_m = metrics(
-            val_df[TARGET],
-            current_model.predict(val_df[FEATURES]),
-            val_df["crop"],
-            prefix="val",
-        )
-        cur_test_m = metrics(
-            test_df[TARGET],
-            current_model.predict(test_df[FEATURES]),
-            test_df["crop"],
-            prefix="test",
-        )
-        combined = {**cur_val_m, **cur_test_m}
-        return float(cur_val_m["val_score"]), combined
-
-    return load_current_best_score(best_run_path), None
 
 
 def should_promote(new_val_score: float, current_val_score: float | None, min_improvement: float = 0.0) -> bool:
@@ -113,59 +76,16 @@ def should_promote(new_val_score: float, current_val_score: float | None, min_im
     return new_val_score < (current_val_score - min_improvement)
 
 
-def send_retrain_discord_alert(summary: dict, webhook_url: str | None = None) -> bool:
-    """Post retraining outcome and before/after metrics to Discord."""
-    url = webhook_url or os.getenv("DISCORD_WEBHOOK_URL", "").strip()
-    status_label = "PROMOTED" if summary["promoted"] else "REJECTED (kept current model)"
-    prev_val = f"{summary['previous_val_score']:.4f}" if summary["previous_val_score"] is not None else "none"
-    new_val = f"{summary['new_val_score']:.4f}"
-    new_test = f"{summary['test_score']:.4f}"
-    prev_test = (
-        f"{summary['previous_test_score']:.4f}"
-        if summary.get("previous_test_score") is not None
-        else "n/a"
-    )
-
-    lines = [
-        f"**Crop Yield API — Retraining Report: {status_label}**",
-        f"• Candidate model: `{summary['model_type']}` (data `{summary.get('data_version', 'unknown')}`, rows `{summary.get('data_rows', '?')}`)",
-        f"• Splits: train `<= {summary['train_end']}`, val `{summary['val_start']}-{summary['val_end']}`, test `{summary['test_start']}-{summary['test_end']}`",
-        f"• Validation score (same window): current `{prev_val}` → candidate `{new_val}`",
-        f"• Held-out test score (same window): current `{prev_test}` → candidate `{new_test}`",
-    ]
-    if summary.get("registered_version"):
-        lines.append(f"• MLflow registry: `{REGISTERED_NAME}` **v{summary['registered_version']}**")
-
-    crop_parts = []
-    for crop in CROPS:
-        key = f"val_rmse_{crop}"
-        if key in summary:
-            crop_parts.append(f"{crop}=`{summary[key]:.3f}`")
-    if crop_parts:
-        lines.append(f"• Candidate val RMSE by crop: {', '.join(crop_parts)}")
-
-    message = "\n".join(lines)
-
-    if not url:
-        print("[RETRAIN ALERT - DRY RUN (DISCORD_WEBHOOK_URL not set)]\n" + message, file=sys.stderr)
-        return False
-
-    resp = requests.post(url, json={"content": message}, timeout=10)
-    resp.raise_for_status()
-    print(f"[RETRAIN ALERT SENT] Discord webhook notified (status {resp.status_code}).", file=sys.stderr)
-    return True
-
-
 def retrain(
     data_path: str = DATA_PATH,
     best_run_path: str = BEST_RUN_PATH,
     model_path: str = MODEL_PATH,
     check_drift: bool = False,
-    drift_year: int | None = None,
+    drift_year: int = 2022,
     force: bool = True,
     candidates=None,
 ) -> dict:
-    """Run candidate retraining and promote only if same-window validation score improves."""
+    """Run candidate retraining and promote only if validation score improves."""
     if check_drift and not force:
         drift_report = run_drift_check(data_path=data_path, target_year=drift_year)
         if not drift_report["drift_detected"]:
@@ -204,13 +124,8 @@ def retrain(
                 "params": params,
             }
 
-    current_score, current_metrics = evaluate_current_model(
-        val_df,
-        test_df,
-        model_path=model_path,
-        best_run_path=best_run_path,
-    )
-    new_score = float(best["metrics"]["val_score"])
+    current_score = load_current_best_score(best_run_path)
+    new_score = best["metrics"]["val_score"]
     promoted = should_promote(new_score, current_score)
 
     test_m = metrics(
@@ -222,8 +137,6 @@ def retrain(
 
     with mlflow.start_run(run_id=best["run_id"]):
         mlflow.log_metrics(test_m)
-        if current_score is not None:
-            mlflow.log_metric("previous_val_score_same_window", current_score)
         mlflow.set_tag("retrain_candidate", "true")
         mlflow.set_tag("promoted", str(promoted).lower())
 
@@ -234,15 +147,8 @@ def retrain(
         "run_id": best["run_id"],
         "model_type": best["model_type"],
         "params": best["params"],
-        "train_end": train_end,
-        "val_start": val_start,
-        "val_end": val_end,
-        "test_start": test_start,
-        "test_end": test_end,
         "previous_val_score": current_score,
-        "previous_test_score": float(current_metrics["test_score"]) if current_metrics else None,
         "new_val_score": new_score,
-        "val_score": new_score,
         **data_version.summary_fields(data_info),
         **best["metrics"],
         **test_m,
@@ -250,10 +156,9 @@ def retrain(
 
     if promoted:
         version = mlflow.register_model(best["uri"], REGISTERED_NAME)
-        model_dir = os.path.dirname(model_path) or "."
-        os.makedirs(model_dir, exist_ok=True)
+        os.makedirs(os.path.dirname(model_path), exist_ok=True)
         versioned = os.path.join(
-            model_dir,
+            os.path.dirname(model_path),
             f"model_v{version.version}_{best['model_type']}.pkl",
         )
         with open(versioned, "wb") as f:
@@ -262,22 +167,18 @@ def retrain(
 
         summary["registered_version"] = int(version.version)
         summary["model_file"] = versioned
-        best_run_dir = os.path.dirname(best_run_path)
-        if best_run_dir:
-            os.makedirs(best_run_dir, exist_ok=True)
         with open(best_run_path, "w") as f:
             json.dump(summary, f, indent=2, default=str)
         print(
             f"PROMOTED '{REGISTERED_NAME}' v{version.version}: "
-            f"val_score {new_score:.4f} (previous same-window={current_score})"
+            f"val_score {new_score:.4f} (previous={current_score})"
         )
     else:
         print(
             f"NOT PROMOTED: candidate val_score {new_score:.4f} did not beat "
-            f"current same-window val_score {current_score:.4f}"
+            f"current val_score {current_score:.4f}"
         )
 
-    send_retrain_discord_alert(summary)
     return summary
 
 
@@ -285,12 +186,7 @@ def main():
     parser = argparse.ArgumentParser(description="Annual / drift-triggered model retraining pipeline.")
     parser.add_argument("--data-path", default=DATA_PATH, help="Path to processed dataset CSV")
     parser.add_argument("--check-drift", action="store_true", help="Only retrain if drift check triggers")
-    parser.add_argument(
-        "--drift-year",
-        type=int,
-        default=None,
-        help="Optional explicit year slice to check when --check-drift is set (defaults to latest season per crop)",
-    )
+    parser.add_argument("--drift-year", type=int, default=2022, help="Year slice to check when --check-drift is set")
     parser.add_argument("--force", action="store_true", help="Force retraining even if no drift is detected")
     args = parser.parse_args()
 
