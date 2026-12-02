@@ -11,9 +11,9 @@ on:
         required: false
         default: "false"
       drift_year:
-        description: "Year slice to evaluate for climate drift"
+        description: "Optional explicit year slice to evaluate for climate drift (leave blank for latest season)"
         required: false
-        default: "2022"
+        default: ""
 
 jobs:
   retrain:
@@ -22,7 +22,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -33,16 +33,27 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run drift check (2022 flood benchmark)
+      - name: Run per-crop drift check
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
-          python -m src.drift --year "${{ github.event.inputs.drift_year || '2022' }}"
+          if [ -n "${{ github.event.inputs.drift_year }}" ]; then
+            python -m src.drift --year "${{ github.event.inputs.drift_year }}" --report -
+          else
+            python -m src.drift --report -
+          fi
 
       - name: Run retraining and promotion gate
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
+          DRIFT_YEAR_ARG=""
+          if [ -n "${{ github.event.inputs.drift_year }}" ]; then
+            DRIFT_YEAR_ARG="--drift-year ${{ github.event.inputs.drift_year }}"
+          fi
+
           if [ "${{ github.event.inputs.check_drift_only }}" = "true" ]; then
-            python -m src.retrain --check-drift --drift-year "${{ github.event.inputs.drift_year || '2022' }}"
+            python -m src.retrain --check-drift $DRIFT_YEAR_ARG
           else
             python -m src.retrain --force
           fi
