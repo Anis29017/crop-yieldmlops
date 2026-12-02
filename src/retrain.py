@@ -39,6 +39,18 @@ from src.train import (
     train_one,
 )
 
+LAST_RETRAIN_PATH = os.path.join(os.path.dirname(BEST_RUN_PATH) or ".", "last_retrain.json")
+
+
+def _write_last_retrain(summary: dict, path: str | None = None) -> None:
+    """Always write a small result file so CI can tell if a run was promoted."""
+    target = path or LAST_RETRAIN_PATH
+    parent = os.path.dirname(target)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(target, "w") as f:
+        json.dump(summary, f, indent=2, default=str)
+
 
 def compute_expanding_splits(df: pd.DataFrame, val_years: int = 3, test_years: int = 3):
     """Build train / val / test splits dynamically from the latest available year.
@@ -175,6 +187,7 @@ def retrain(
                 "drift_year": drift_year,
             }
             print("No drift detected and --force not set; skipping retraining.")
+            _write_last_retrain(result)
             return result
 
     df = pd.read_csv(data_path)
@@ -277,6 +290,7 @@ def retrain(
             f"current same-window val_score {current_score:.4f}"
         )
 
+    _write_last_retrain(summary)
     send_retrain_discord_alert(summary)
     return summary
 

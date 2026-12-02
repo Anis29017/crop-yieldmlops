@@ -12,6 +12,8 @@ venv
 mlruns
 mlflow.db
 models
+!models/model.pkl
+!models/best_run.json
 
 # Files the build recreates from the real inputs.
 data/silver/master.csv
