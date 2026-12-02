@@ -87,23 +87,62 @@ def detect_feature_drift(
     }
 
 
-def send_discord_alert(report: dict, label: str = "incoming batch", webhook_url: str | None = None) -> bool:
-    """Post a drift alert to Discord if a webhook URL is configured."""
-    url = webhook_url or os.getenv("DISCORD_WEBHOOK_URL", "").strip()
-    drifted = ", ".join(report["drifted_features"]) or "none"
-    summary_lines = [
-        f"**Crop Yield API — Data Drift Alert ({label})**",
-        f"• Drift detected: `{report['drift_detected']}` ({report['drifted_feature_count']} features shifted)",
-        f"• Drifted features: `{drifted}`",
-        f"• Rows compared: `{report['current_rows']}` vs `{report['reference_rows']}` baseline",
-    ]
-    for feat in report["drifted_features"]:
-        stats = report["features"][feat]
-        summary_lines.append(
-            f"  - `{feat}`: mean `{stats['reference_mean']}` → `{stats['current_mean']}` "
-            f"(KS={stats['ks_statistic']}, p={stats['p_value']})"
+def format_markdown_report(report: dict) -> str:
+    """Render a concise Markdown summary suitable for a GitHub PR body."""
+    lines = ["### Data Drift Check (Per Crop)", ""]
+    lines.append("| Crop | Target Year | Rows (Cur / Ref) | Drift Detected | Drifted Features |")
+    lines.append("| :--- | :---: | :---: | :---: | :--- |")
+
+    for crop, res in report.get("crops", {}).items():
+        status = "YES" if res["drift_detected"] else "No"
+        feats = ", ".join(f"`{f}`" for f in res["drifted_features"]) if res["drifted_features"] else "none"
+        lines.append(
+            f"| {crop} | {res.get('target_year', '')} | {res.get('current_rows', '')} / {res.get('reference_rows', '')} | "
+            f"**{status}** | {feats} |"
         )
-    message = "\n".join(summary_lines)
+
+    drifted_crops = report.get("drifted_crops", [])
+    lines.append("")
+    if drifted_crops:
+        lines.append(f"**Result:** Drift detected in **{len(drifted_crops)}** crop(s): {', '.join(drifted_crops)}.")
+    else:
+        lines.append("**Result:** No significant climate or yield-lag drift detected.")
+    return "\n".join(lines)
+
+
+def send_discord_alert(report, webhook_url=None, label=None, **kwargs):
+    """Post a per-crop drift alert to Discord if a webhook URL is configured."""
+    url = webhook_url or os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+    
+    drifted_crops = report.get("drifted_crops", [])
+    target_label = label or report.get("target_label", "Run")
+    drift_detected = report.get("drift_detected", False)
+
+    if "crops" in report and drifted_crops:
+        summary_lines = [
+            f"**Crop Yield API — Data Drift Alert ({target_label})**",
+            f"• Drift detected: `{drift_detected}` ({len(drifted_crops)}/{len(report.get('crops', {}))} crops shifted)",
+        ]
+        for crop in drifted_crops:
+            res = report["crops"][crop]
+            feats = ", ".join(res["drifted_features"])
+            summary_lines.append(
+                f"• **{crop}** (year `{res.get('target_year', '')}`, `{res.get('current_rows', '')}` vs `{res.get('reference_rows', '')}` rows): `{feats}`"
+            )
+            for feat in res["drifted_features"]:
+                stats = res["features"][feat]
+                summary_lines.append(
+                    f"  - `{feat}`: mean `{stats.get('reference_mean', '')}` → `{stats.get('current_mean', '')}` "
+                    f"(KS={stats.get('ks_statistic', '')}, p={stats.get('p_value', '')})"
+                )
+        message = "\n".join(summary_lines)
+    else:
+        drifted_features = report.get("drifted_features", [])
+        message = (
+            f"**Crop Yield API — Data Drift Alert ({target_label})**\n"
+            f"• Drift detected: `{drift_detected}`\n"
+            f"• Drifted features: {', '.join(drifted_features) if drifted_features else 'none'}"
+        )
 
     if not url:
         print("[ALERT - DRY RUN (DISCORD_WEBHOOK_URL not set)]\n" + message)
