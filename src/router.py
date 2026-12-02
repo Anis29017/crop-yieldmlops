@@ -144,7 +144,25 @@ app.include_router(admin.routes)
 async def proxy(path: str, request: Request):
     color = app.state.active
     url = f"{UPSTREAMS[color]}/{path}"
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS | REQUEST_ONLY}
+    headers = {}
+    client_accept_encoding = None
+    for k, v in request.headers.items():
+        k_lower = k.lower()
+        if k_lower in HOP_HEADERS | REQUEST_ONLY:
+            continue
+        if k_lower == "accept-encoding":
+            client_accept_encoding = v
+            continue
+        headers[k] = v
+
+    if client_accept_encoding is not None:
+        encodings = [e.strip() for e in client_accept_encoding.split(",")]
+        encodings = [e for e in encodings if e.lower() not in ("br", "zstd")]
+        if encodings:
+            headers["accept-encoding"] = ", ".join(encodings)
+    else:
+        headers["accept-encoding"] = "gzip, deflate"
+
     try:
         upstream = await _client().request(request.method, url, params=request.query_params,
                                            content=await request.body(), headers=headers)

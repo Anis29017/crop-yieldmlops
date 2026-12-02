@@ -7,14 +7,14 @@ from the input files below by build_yield_labels -> build_master -> prepare_data
 build is repeatable (the same inputs give the same file), so a version also pins its inputs.
 
 Three places use it:
-  1. data/DATA_VERSIONS.csv (in git): one line per data version - date, version, rows,
+1. data/DATA_VERSIONS.csv (in git): one line per data version - date, version, rows,
      newest year, rows and mean yield per crop, the fingerprint of every input file, and why
      it changed. src/compare_gold.py compares a new gold table with these numbers.
      The monthly DataOps workflow adds a line in its pull request when the data changes,
      so every data version is reviewed and kept in the git history.
-  2. MLflow: every training run logs the data version, the git commit and the row count,
+2. MLflow: every training run logs the data version, the git commit and the row count,
      plus the dataset itself (mlflow.log_input) and data_version.json with all fingerprints.
-  3. models/best_run.json and the API's /version endpoint: the live model says which data
+3. models/best_run.json and the API's /version endpoint: the live model says which data
      version and code it was trained on.
 
 To get the data of an old version back: find its line in DATA_VERSIONS.csv, check out the
@@ -86,7 +86,7 @@ def git_commit():
 def describe(processed=PROCESSED, patterns=INPUTS):
     """Everything that identifies the data: version, size, years and the fingerprint of every input."""
     df = pd.read_csv(processed)
-    files = {f: sha256(f) for f in input_files(patterns)}
+    files = {f.replace("\\", "/"): sha256(f) for f in input_files(patterns)}
     newest = df.groupby("crop")["year"].max()
     return {
         "data_version": sha256(processed)[:12],
