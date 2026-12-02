@@ -240,3 +240,29 @@ def test_version_says_which_data_the_model_was_trained_on():
     body = r.json()
     assert set(body) >= {"registered_version", "model_type", "data_version", "git_commit"}
     assert body["data_version"] == describe()["data_version"]
+
+
+def test_the_docs_example_is_a_real_row_of_the_training_table():
+    """The request filled in on /docs (Faisalabad wheat 2025) must be real data, and the same
+    request the blue-green checks send (src/blue_green.py)."""
+    from src import blue_green, layers
+    from src.app import EXAMPLE
+
+    gold = pd.read_csv(layers.PROCESSED)
+    row = gold[(gold["district"] == "Faisalabad") & (gold["crop"] == "wheat") & (gold["year"] == 2025)]
+    assert len(row) == 1
+    for k, v in EXAMPLE.items():
+        if isinstance(v, str):
+            assert row.iloc[0][k] == v
+        else:
+            assert row.iloc[0][k] == pytest.approx(v, abs=0.006), k
+    assert EXAMPLE == blue_green.SAMPLE
+
+
+def test_docs_group_the_endpoints_and_fill_in_the_example():
+    spec = client.get("/openapi.json").json()
+    assert [t["name"] for t in spec["tags"]] == ["Forecast", "Model and data", "Service"]
+    assert spec["paths"]["/predict"]["post"]["tags"] == ["Forecast"]
+    for path in ("/predict", "/explain"):
+        examples = spec["paths"][path]["post"]["requestBody"]["content"]["application/json"]["examples"]
+        assert list(examples["faisalabad_wheat_2025"]["value"])[:4] == ["district", "province", "crop", "year"]
