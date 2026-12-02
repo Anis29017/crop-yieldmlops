@@ -18,11 +18,11 @@ import threading
 import time
 from collections import deque
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -31,10 +31,39 @@ from src.prepare_data import FEATURES, add_derived
 
 MODEL_PATH = os.getenv("MODEL_PATH", "models/model.pkl")
 
+DESCRIPTION = """
+District-level crop yield forecasts for Pakistan (wheat, rice, cotton, sugarcane), in tonnes per
+hectare, from each district's last three yields, the season's weather and the soil.
+
+**How to use this page:** open an endpoint, press **Execute**. The request is already filled in
+with a real district (Faisalabad wheat 2025); change any value and execute again.
+
+| Endpoint | What it gives |
+|---|---|
+| `POST /predict` | the forecast yield (t/ha) |
+| `POST /explain` | the same forecast, and how much each input moved it up or down (%) |
+| `GET /version` | which model and data version are serving, and their scores |
+| `GET /stats` | requests served and response times since this copy started |
+| `GET /health` | `{"status": "ok"}` when the service is up |
+
+Requests sent to the public address go to the live copy of the service (blue or green); the
+`X-Deploy-Color` response header says which one answered.
+"""
+
+TAGS = [
+    {"name": "Forecast", "description": "Forecast a district's yield, and see what drove it."},
+    {"name": "Model and data", "description": "Which model is serving and how the service is doing."},
+    {"name": "Service", "description": "Is the service up."},
+]
+
 app = FastAPI(
     title="Pakistan District Crop Yield API",
-    description="Predicts district-level crop yield (t/ha).",
-    version="0.2.0",
+    description=DESCRIPTION,
+    version=os.getenv("IMAGE_TAG") or "local build",
+    openapi_tags=TAGS,
+    # /docs: requests ready to execute, request time shown, the "Schemas" list at the bottom hidden
+    swagger_ui_parameters={"tryItOutEnabled": True, "displayRequestDuration": True,
+                           "defaultModelsExpandDepth": -1, "docExpansion": "list"},
 )
 
 logger = logging.getLogger("crop_yield_api")
@@ -104,25 +133,38 @@ def load_model(path=MODEL_PATH):
     return _model
 
 
+# A real row of the training table: Faisalabad, wheat, 2025 (data/gold/processed.csv). It fills the
+# request on /docs, so "Execute" works at once; tests/test_app.py checks it still matches the table.
+EXAMPLE = {"district": "Faisalabad", "province": "Punjab", "crop": "wheat", "year": 2025,
+           "season_tmax_mean": 29.57, "season_rain_mm": 63.93, "heat_days_40c": 22, "rain_anomaly": -19.59,
+           "soil_ph": 8.02, "soil_oc": 7.18, "soil_clay": 20.99, "soil_sand": 34.26, "soil_nitrogen": 0.73,
+           "prev_yield": 3.764, "prev2_yield": 3.659, "prev3_yield": 3.276}
+
+
 class YieldInput(BaseModel):
-    district: str = Field(..., min_length=1, examples=["Faisalabad"])
+    district: str = Field(..., min_length=1, description="District name, e.g. Faisalabad")
     province: Literal[
         "Punjab", "Sindh", "Khyber Pakhtunkhwa", "Balochistan", "Islamabad"
     ]
     crop: Literal["wheat", "cotton", "rice", "sugarcane"]
-    year: int = Field(..., ge=1980, le=2100)
-    season_tmax_mean: float = Field(..., ge=-10, le=60)
-    season_rain_mm: float = Field(..., ge=0, le=5000)
-    heat_days_40c: int = Field(..., ge=0, le=200)
-    rain_anomaly: float
-    soil_ph: float = Field(..., ge=3, le=11)
-    soil_oc: float = Field(..., ge=0)
-    soil_clay: float = Field(..., ge=0, le=100)
-    soil_sand: float = Field(..., ge=0, le=100)
-    soil_nitrogen: float = Field(..., ge=0)
+    year: int = Field(..., ge=1980, le=2100, description="Harvest year")
+    season_tmax_mean: float = Field(..., ge=-10, le=60, description="Mean daily maximum temperature in the season (C)")
+    season_rain_mm: float = Field(..., ge=0, le=5000, description="Rain in the season (mm)")
+    heat_days_40c: int = Field(..., ge=0, le=200, description="Days in the season over 40 C")
+    rain_anomaly: float = Field(..., description="Season rain minus the district's normal (mm)")
+    soil_ph: float = Field(..., ge=3, le=11, description="Soil pH")
+    soil_oc: float = Field(..., ge=0, description="Soil organic carbon (g/kg)")
+    soil_clay: float = Field(..., ge=0, le=100, description="Soil clay (%)")
+    soil_sand: float = Field(..., ge=0, le=100, description="Soil sand (%)")
+    soil_nitrogen: float = Field(..., ge=0, description="Soil nitrogen (g/kg)")
     prev_yield: float = Field(..., gt=0, description="Yield 1 year before (t/ha)")
     prev2_yield: float = Field(..., gt=0, description="Yield 2 years before (t/ha)")
     prev3_yield: float = Field(..., gt=0, description="Yield 3 years before (t/ha)")
+
+
+# The request body of /predict and /explain, with the example shown (in this order) on /docs.
+ForecastRequest = Annotated[YieldInput, Body(openapi_examples={
+    "faisalabad_wheat_2025": {"summary": "Faisalabad wheat 2025 (a real row)", "value": EXAMPLE}})]
 
 
 class YieldOutput(BaseModel):
@@ -138,7 +180,7 @@ def root():
     return RedirectResponse(url="/docs")
 
 
-@app.get("/health")
+@app.get("/health", tags=["Service"], summary="Is the service up")
 def health():
     return {"status": "ok"}
 
@@ -147,7 +189,7 @@ VERSION_FIELDS = ["registered_version", "model_type", "trained_at", "data_versio
                   "data_newest_year", "data_inputs_sha256", "git_commit", "val_score", "test_score"]
 
 
-@app.get("/version")
+@app.get("/version", tags=["Model and data"], summary="Which model and data are serving")
 def version():
     """Which model is serving, and which data version and code it was trained on (models/best_run.json)."""
     path = os.path.join(os.path.dirname(MODEL_PATH) or ".", "best_run.json")
@@ -161,8 +203,10 @@ def version():
             **{k: run.get(k) for k in VERSION_FIELDS}}
 
 
-@app.post("/predict", response_model=YieldOutput)
-def predict(data: YieldInput):
+@app.post("/predict", response_model=YieldOutput, tags=["Forecast"], summary="Forecast the yield (t/ha)")
+def predict(data: ForecastRequest):
+    """The forecast yield for one district, crop and year, from its inputs (example: Faisalabad
+    wheat 2025)."""
     try:
         model = load_model()
     except FileNotFoundError as e:
@@ -201,9 +245,13 @@ class ExplainOutput(BaseModel):
     method: str
 
 
-@app.post("/explain", response_model=ExplainOutput)
-def explain_prediction(data: YieldInput):
-    """Same input as /predict: the forecast, and how much each feature moved it up or down."""
+@app.post("/explain", response_model=ExplainOutput, tags=["Forecast"],
+          summary="Forecast, and what moved it up or down")
+def explain_prediction(data: ForecastRequest):
+    """Same input as /predict: the forecast, and how much each feature moved it up or down.
+
+    Start from `baseline_t_ha` and apply each `effect_percent` in turn (largest first in the
+    list); the result is `predicted_yield_t_ha`."""
     try:
         model = load_model()
     except FileNotFoundError as e:
@@ -216,7 +264,7 @@ def explain_prediction(data: YieldInput):
     return ExplainOutput(district=data.district, crop=data.crop, year=data.year, **result)
 
 
-@app.get("/stats")
+@app.get("/stats", tags=["Model and data"], summary="Requests served and response times")
 def stats():
     """Request count and latency since the app started (resets on restart)."""
     with _lock:

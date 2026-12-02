@@ -38,11 +38,29 @@ ROLE_TEXT = {
     "admin": "the above, switch the live colour (also the rollback), and see the users",
 }
 
+# Plain look: one column of cards, a top bar with who is signed in, the colours as small dots.
 STYLE = """
-body{font-family:system-ui,Arial,sans-serif;max-width:860px;margin:24px auto;padding:0 16px;color:#111;background:#fff}
-table{border-collapse:collapse;width:100%;margin:8px 0 16px}th,td{border:1px solid #999;padding:6px 8px;text-align:left}
-th{background:#eee}button{padding:6px 14px;cursor:pointer}.msg{border:1px solid #333;padding:8px;margin:12px 0;white-space:pre-wrap;word-break:break-word}
-h1{font-size:1.4em}h2{font-size:1.1em;margin-top:24px}label{display:block;margin:8px 0 2px}input{padding:4px;width:240px}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;margin:0;color:#1f2328;background:#f6f7f9;font-size:15px;line-height:1.45}
+.top{background:#fff;border-bottom:1px solid #d8dde3;padding:10px 16px}
+.top .in{max-width:960px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.top b.app{font-size:1.05em}.top form{margin:0;display:flex;gap:8px;align-items:center}
+main{max-width:960px;margin:16px auto;padding:0 16px}
+.card{background:#fff;border:1px solid #d8dde3;border-radius:8px;padding:14px 16px;margin:0 0 14px}
+h1{font-size:1.3em;margin:0 0 12px}h2{font-size:1.05em;margin:0 0 10px}
+p{margin:6px 0}.muted{color:#59636e;font-size:.92em}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;margin:6px 0 2px}th,td{border-bottom:1px solid #e3e6ea;padding:7px 8px;text-align:left;vertical-align:top}
+th{background:#f1f3f5;font-weight:600;font-size:.92em}tr:last-child td{border-bottom:0}
+button{font:inherit;padding:6px 14px;border:1px solid #c5ccd3;border-radius:6px;background:#fff;cursor:pointer}
+button:hover{background:#f1f3f5}button.primary{background:#1f2328;color:#fff;border-color:#1f2328}button.primary:hover{background:#3a4048}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.msg{background:#fff;border:1px solid #1f2328;border-radius:8px;padding:10px 12px;margin:0 0 14px;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Consolas,monospace;font-size:.9em}
+.dot{display:inline-block;width:.7em;height:.7em;border-radius:50%;margin-right:.4em;vertical-align:baseline}
+.dot.blue{background:#2563eb}.dot.green{background:#16a34a}
+.live{font-size:.8em;border:1px solid #1f2328;border-radius:10px;padding:0 6px;margin-left:6px}
+label{display:block;margin:10px 0 3px;font-size:.92em}input{font:inherit;padding:6px 8px;width:100%;max-width:320px;border:1px solid #c5ccd3;border-radius:6px}
+.narrow{max-width:420px;margin:48px auto}
 """
 
 
@@ -51,10 +69,25 @@ def _router():
     return router
 
 
-def page(title, body):
+def page(title, body, me=None):
+    """A full page. With `me` (name, role), the top bar shows who is signed in and a sign-out button."""
+    bar = ""
+    if me:
+        bar = (f"<form method='post' action='/admin/logout'><span>Signed in as <b>{html.escape(me[0])}</b> "
+               f"({html.escape(me[1])})</span><button>Sign out</button></form>")
+    top = f"<div class='top'><div class='in'><b class='app'>Crop yield API: operations</b>{bar}</div></div>"
     return HTMLResponse(f"<!doctype html><html lang='en'><head><meta charset='utf-8'>"
                         f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                        f"<title>{html.escape(title)}</title><style>{STYLE}</style></head><body>{body}</body></html>")
+                        f"<title>{html.escape(title)}</title><style>{STYLE}</style></head><body>{top}"
+                        f"<main>{body}</main></body></html>")
+
+
+def card(inner):
+    return f"<section class='card'>{inner}</section>"
+
+
+def colour(c):
+    return f"<span style='white-space:nowrap'><span class='dot {c}'></span>{c}</span>"
 
 
 def who(request):
@@ -84,16 +117,16 @@ def back(msg=""):
 
 
 def off():
-    return page("Operations page is off",
-                "<h1>Operations page is off</h1><p>Set RBAC_USERS and SESSION_SECRET on the router to turn it on.</p>")
+    return page("Operations page is off", card(
+        "<h1>Operations page is off</h1><p>Set RBAC_USERS and SESSION_SECRET on the router to turn it on.</p>"))
 
 
 async def denied(request, me, action, what):
     """Refuse (403) and record the attempt: `action` is the audit name, `what` the words for the page."""
     name, role = me
     await log(request, name, action, "denied (403)", role=role, detail=f"role {role} may not {what}")
-    r = page("Not allowed", f"<h1>Not allowed</h1><p>{html.escape(name)} ({html.escape(role)}) may not "
-             f"{html.escape(what)}.</p><p><a href='/admin'>Back</a></p>")
+    r = page("Not allowed", card(f"<h1>Not allowed</h1><p>{html.escape(name)} ({html.escape(role)}) may not "
+                                 f"{html.escape(what)}.</p><p><a href='/admin'>Back</a></p>"), me)
     r.status_code = 403
     return r
 
@@ -105,10 +138,12 @@ def login_form(msg: str = ""):
     if not rbac.enabled():
         return off()
     note = f"<p class='msg'>{html.escape(msg)}</p>" if msg else ""
-    return page("Sign in", f"<h1>Crop yield API: operations</h1>{note}<form method='post' action='/admin/login'>"
-                "<label for='u'>User name</label><input id='u' name='username' autocomplete='username' required>"
-                "<label for='p'>Password</label><input id='p' name='password' type='password' "
-                "autocomplete='current-password' required><p><button>Sign in</button></p></form>")
+    return page("Sign in", "<div class='narrow'>" + note + card(
+        "<h1>Sign in</h1><form method='post' action='/admin/login'>"
+        "<label for='u'>User name</label><input id='u' name='username' autocomplete='username' required>"
+        "<label for='p'>Password</label><input id='p' name='password' type='password' "
+        "autocomplete='current-password' required><p style='margin-top:14px'>"
+        "<button class='primary'>Sign in</button></p></form>") + "</div>")
 
 
 @routes.post("/admin/login")
@@ -164,47 +199,54 @@ async def dashboard(request: Request, msg: str = ""):
     live = request.app.state.active
     info = await versions()
     rows = "".join(
-        f"<tr><td>{c}{' (live)' if c == live else ''}</td><td>{html.escape(str(v.get('image_tag')))}</td>"
+        f"<tr><td>{colour(c)}{'<span class=live>live</span>' if c == live else ''}</td>"
+        f"<td>{html.escape(str(v.get('image_tag')))}</td>"
         f"<td>{html.escape(str(v.get('model_type')))} v{html.escape(str(v.get('registered_version')))}</td>"
         f"<td>{html.escape(str(v.get('data_version')))}</td><td>{html.escape(str(v.get('git_commit'))[:12])}</td></tr>"
         for c, v in info.items())
-    body = ["<h1>Crop yield API: operations</h1>",
-            f"<form method='post' action='/admin/logout'>Signed in as <b>{html.escape(name)}</b> ({role}) "
-            f"<button>Sign out</button></form>"]
-    if msg:
-        body.append(f"<pre class='msg'>{html.escape(msg)}</pre>")
-    body.append(f"<h2>Live colour: {live}</h2><table><tr><th>Colour</th><th>Image</th><th>Model</th>"
-                f"<th>Data version</th><th>Code</th></tr>{rows}</table>")
+    body = [f"<pre class='msg'>{html.escape(msg)}</pre>"] if msg else []
+    body.append(card(f"<h2><span class='dot {live}'></span>Live colour: {live}</h2>"
+                     "<p class='muted'>Every request to this address goes to the live colour; the other one keeps "
+                     "the previous version, ready for a rollback.</p><div class='scroll'><table><tr><th>Colour</th>"
+                     f"<th>Image</th><th>Model</th><th>Data version</th><th>Code</th></tr>{rows}</table></div>"))
+    actions = []
     if rbac.allowed(role, "run_checks"):
-        body.append("<form method='post' action='/admin/checks'><button>Check both colours</button> "
-                    "/health and a real forecast (Faisalabad wheat 2025) on blue and green</form>")
+        actions.append("<form method='post' action='/admin/checks' class='row'><button>Check both colours</button>"
+                       "<span class='muted'>/health and a real forecast (Faisalabad wheat 2025) on blue and green"
+                       "</span></form>")
     if rbac.allowed(role, "switch"):
         idle = blue_green.other(live)
-        body.append(f"<h2>Switch</h2><form method='post' action='/admin/switch'><input type='hidden' name='color' "
-                    f"value='{idle}'><button>Switch to {idle}</button> {idle} is checked first; if it fails, "
-                    f"{live} stays live. Switching back is the rollback.</form>")
+        actions.append(f"<h2 style='margin-top:14px'>Switch</h2><form method='post' action='/admin/switch' class='row'>"
+                       f"<input type='hidden' name='color' value='{idle}'><button class='primary'>Switch to {idle}"
+                       f"</button><span class='muted'>{idle} is checked first; if it fails, {live} stays live. "
+                       "Switching back is the rollback.</span></form>")
+    if actions:
+        body.append(card("<h2>Actions</h2>" + "".join(actions)))
+    if rbac.allowed(role, "view_audit"):
+        body.append(card(await audit_section()))
     if rbac.allowed(role, "view_users"):
         users = "".join(f"<tr><td>{html.escape(n)}</td><td>{u['role']}</td></tr>" for n, u in sorted(rbac.users().items()))
-        body.append(f"<h2>Users</h2><table><tr><th>User</th><th>Role</th></tr>{users}</table>")
-    if rbac.allowed(role, "view_audit"):
-        body.append(await audit_section())
+        body.append(card(f"<h2>Users</h2><div class='scroll'><table><tr><th>User</th><th>Role</th></tr>{users}"
+                         "</table></div>"))
     roles = "".join(f"<tr><td>{r}</td><td>{ROLE_TEXT[r]}</td></tr>" for r in rbac.ROLES)
-    body.append(f"<h2>Roles</h2><table><tr><th>Role</th><th>May</th></tr>{roles}</table>")
-    return page("Operations", "".join(body))
+    body.append(card(f"<h2>Roles</h2><div class='scroll'><table><tr><th>Role</th><th>May</th></tr>{roles}"
+                     "</table></div>"))
+    return page("Operations", "".join(body), me)
 
 
 async def audit_section(n=15):
     lines, problems = await run_in_threadpool(audit.recent, n)
     if lines is None:
-        return f"<h2>Audit trail</h2><p class='msg'>{html.escape(problems[0])}</p>"
+        return f"<h2>Audit trail</h2><p>{html.escape(problems[0])}</p>"
     state = "chain intact: no line changed, removed or moved" if not problems else "CHAIN BROKEN: " + "; ".join(problems)
     rows = "".join(
-        "<tr>" + "".join(f"<td>{html.escape(str(r.get(k, '')))}</td>"
-                         for k in ("time_utc", "actor", "role", "source", "action", "target", "result")) + "</tr>"
+        "<tr>" + f"<td style='white-space:nowrap'>{html.escape(str(r.get('time_utc', ''))[:16].replace('T', ' '))}</td>"
+        + "".join(f"<td>{html.escape(str(r.get(k, '')))}</td>"
+                  for k in ("actor", "role", "source", "action", "target", "result")) + "</tr>"
         for r in lines)
-    return (f"<h2>Audit trail (newest {n})</h2><p>{html.escape(state)}. Kept in "
-            f"{html.escape(audit.store().where())}</p><table><tr><th>Time (UTC)</th><th>Who</th><th>Role</th>"
-            f"<th>From</th><th>Action</th><th>Target</th><th>Result</th></tr>{rows}</table>")
+    return (f"<h2>Audit trail (newest {n})</h2><p class='muted'>{html.escape(state)}. Kept in "
+            f"{html.escape(audit.store().where())}</p><div class='scroll'><table><tr><th>Time (UTC)</th><th>Who</th>"
+            f"<th>Role</th><th>From</th><th>Action</th><th>Target</th><th>Result</th></tr>{rows}</table></div>")
 
 
 # ---------- actions ----------
