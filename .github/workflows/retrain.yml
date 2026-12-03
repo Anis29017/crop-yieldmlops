@@ -46,16 +46,6 @@ jobs:
           pip install -r requirements.txt
           sudo apt-get update && sudo apt-get install -y jq
 
-      - name: Run per-crop drift check
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: |
-          if [ -n "${{ github.event.inputs.drift_year }}" ]; then
-            python -m src.drift --year "${{ github.event.inputs.drift_year }}" --report -
-          else
-            python -m src.drift --report -
-          fi
-
       # FIX: Ask router for live tag, fallback to latest git tag, pull and extract model
       - name: Fetch current production model
         env:
@@ -94,6 +84,18 @@ jobs:
             docker cp $CONTAINER_ID:/app/models/model.pkl models/model.pkl || echo "WARNING: model.pkl not found."
             docker cp $CONTAINER_ID:/app/models/best_run.json models/best_run.json || echo "WARNING: best_run.json not found."
             docker rm $CONTAINER_ID
+          fi
+
+      - name: Run per-crop drift check
+        # after the live model is fetched: drift compares with its training years (best_run.json)
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ROUTER_URL: ${{ vars.ROUTER_URL }}
+        run: |
+          if [ -n "${{ github.event.inputs.drift_year }}" ]; then
+            python -m src.drift --year "${{ github.event.inputs.drift_year }}" --report -
+          else
+            python -m src.drift --report -
           fi
 
       - name: Run retraining and promotion gate

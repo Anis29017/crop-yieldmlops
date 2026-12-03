@@ -337,6 +337,7 @@ def train(data_path=DATA_PATH, candidates=CANDIDATES):
         "model_file": versioned,
         "model_type": best["model_type"],
         "params": best["params"],
+        "train_end": TRAIN_END,  # the drift check (src/drift.py) compares new seasons with these years
         **best["metrics"],
         **test_m,
         "baselines": baselines,

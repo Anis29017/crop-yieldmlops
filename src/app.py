@@ -186,7 +186,8 @@ def health():
 
 
 VERSION_FIELDS = ["registered_version", "model_type", "trained_at", "data_version", "data_rows",
-                  "data_newest_year", "data_inputs_sha256", "git_commit", "val_score", "test_score"]
+                  "data_newest_year", "data_inputs_sha256", "git_commit", "val_score", "test_score",
+                  "train_end"]  # train_end: last training year, the reference of the drift check (src/drift.py)
 
 
 @app.get("/version", tags=["Model and data"], summary="Which model and data are serving")

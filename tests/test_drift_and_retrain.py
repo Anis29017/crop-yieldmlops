@@ -1,104 +1,135 @@
-"""Tests for Phase 6D (data drift + Discord alert) and Phase 6B (retraining gate)."""
+"""Tests for climate drift (src/drift.py) and the retraining gate (src/retrain.py).
+
+Every test runs on the real gold table (data/gold/processed.csv): the 2022 floods are the real
+2022 seasons, and an ordinary year is the real 2021.
+"""
 
 import json
+import os
 from unittest.mock import MagicMock, patch
 
-import numpy as np
 import pandas as pd
+import pytest
 from sklearn.ensemble import RandomForestRegressor
 
-from src.drift import detect_feature_drift, run_drift_check, send_discord_alert
+from src import drift, layers
+from src.drift import detect_feature_drift, reference_end, run_drift_check, send_discord_alert
 from src.retrain import compute_expanding_splits, retrain, should_promote
 
-
-def _make_sample_df(n_per_year=40):
-    rng = np.random.default_rng(42)
-    rows = []
-    for year in [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023]:
-        for i in range(n_per_year):
-            crop = ["wheat", "cotton", "rice", "sugarcane"][i % 4]
-            province = ["Punjab", "Sindh", "KP", "Balochistan"][i % 4]
-            # Simulate severe 2022 flood rainfall anomaly shift
-            rain = float(rng.normal(620, 60)) if year == 2022 else float(rng.normal(210, 40))
-            anomaly = float(rng.normal(380, 50)) if year == 2022 else float(rng.normal(0, 35))
-            prev1 = 3.2 + (i % 5) * 0.1
-            prev2 = 3.1 + (i % 5) * 0.1
-            prev3 = 3.0 + (i % 5) * 0.1
-            rows.append(
-                {
-                    "district_id": f"D_{i}",
-                    "district": f"Dist_{i}",
-                    "province": province,
-                    "crop": crop,
-                    "year": year,
-                    "season_tmax_mean": float(rng.normal(31.0, 2.0)),
-                    "heat_days_40c": int(rng.integers(5, 25)),
-                    "season_rain_mm": rain,
-                    "rain_anomaly": anomaly,
-                    "soil_ph": 7.8,
-                    "soil_oc": 6.5,
-                    "soil_clay": 22.0,
-                    "soil_sand": 35.0,
-                    "soil_nitrogen": 0.8,
-                    "prev_yield": prev1,
-                    "prev2_yield": prev2,
-                    "prev3_yield": prev3,
-                    "trend_ratio": prev1 / prev2,
-                    "yield_t_ha": prev1 * 1.02,
-                }
-            )
-    return pd.DataFrame(rows)
+GOLD = pd.read_csv(layers.PROCESSED)
+KHARIF = ["cotton", "rice", "sugarcane"]  # grown through the monsoon, when the 2022 floods came
 
 
-def test_detect_drift_flags_2022_floods():
-    df = _make_sample_df()
-    ref = df[df["year"] <= 2017]
-    flood_2022 = df[df["year"] == 2022]
+def season(crop, year):
+    return GOLD[(GOLD["crop"] == crop) & (GOLD["year"] == year)]
 
-    report = detect_feature_drift(ref, flood_2022)
+
+def training(crop, train_end=2019):
+    return GOLD[(GOLD["crop"] == crop) & (GOLD["year"] <= train_end)]
+
+
+@pytest.fixture(autouse=True)
+def no_live_service(monkeypatch, tmp_path):
+    """No test asks the live service, reads a local best_run.json, or posts to Discord."""
+    monkeypatch.delenv("ROUTER_URL", raising=False)
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
+    monkeypatch.setattr(drift, "BEST_RUN_PATH", str(tmp_path / "no_best_run.json"))
+
+
+# ---------- drift ----------
+
+def test_only_the_seasons_climate_is_checked():
+    assert drift.DRIFT_FEATURES == ["season_tmax_mean", "season_rain_mm", "heat_days_40c"]
+    # prev_yield rises over the decades and rain_anomaly is measured against the long-term average:
+    # both would flag every season
+    assert "prev_yield" not in drift.DRIFT_FEATURES and "rain_anomaly" not in drift.DRIFT_FEATURES
+
+
+@pytest.mark.parametrize("crop", KHARIF)
+def test_the_2022_floods_are_flagged_on_every_climate_input(crop):
+    report = detect_feature_drift(training(crop), season(crop, 2022))
     assert report["drift_detected"] is True
-    assert "season_rain_mm" in report["drifted_features"]
-    assert "rain_anomaly" in report["drifted_features"]
+    assert set(report["drifted_features"]) == set(drift.DRIFT_FEATURES)
+    rain = report["features"]["season_rain_mm"]
+    assert rain["current_mean"] > 1.4 * rain["reference_mean"]  # a much wetter season
 
 
-def test_detect_drift_no_drift_on_normal_year():
-    df = _make_sample_df()
-    ref = df[df["year"] <= 2017]
-    normal_2019 = df[df["year"] == 2019]
+def test_wheat_2022_ended_before_the_floods_and_only_its_heat_days_are_flagged():
+    report = detect_feature_drift(training("wheat"), season("wheat", 2022))
+    assert report["drifted_features"] == ["heat_days_40c"]
 
-    report = detect_feature_drift(ref, normal_2019)
+
+@pytest.mark.parametrize("crop", ["wheat", *KHARIF])
+def test_an_ordinary_year_is_not_flagged(crop):
+    report = detect_feature_drift(training(crop), season(crop, 2021))
+    assert report["drift_detected"] is False and report["drifted_features"] == []
+
+
+def test_an_input_needs_a_large_shift_not_only_a_small_p_value():
+    # wheat 2025 heat days: p < 0.05, but KS just under 0.3, so not flagged
+    report = detect_feature_drift(training("wheat"), season("wheat", 2025))
+    heat = report["features"]["heat_days_40c"]
+    assert heat["p_value"] < drift.P_THRESHOLD and heat["ks_statistic"] <= drift.KS_THRESHOLD
+    assert heat["drifted"] is False
+
+
+def test_the_report_names_the_reference_years_and_the_flood_crops(tmp_path):
+    report = run_drift_check(target_year=2022, report_path=str(tmp_path / "r.json"), train_end=2019)
+    assert report["reference_end"] == 2019 and report["reference_source"] == "--train-end"
+    assert sorted(report["drifted_crops"]) == ["cotton", "rice", "sugarcane", "wheat"]
+    saved = json.loads((tmp_path / "r.json").read_text())
+    assert saved["crops"]["cotton"]["target_year"] == 2022
+    text = drift.format_markdown_report(report)
+    assert "years <= 2019" in text and "| cotton | 2022 |" in text
+
+
+def test_2021_gives_a_quiet_report(tmp_path):
+    report = run_drift_check(target_year=2021, report_path=str(tmp_path / "r.json"), train_end=2019)
     assert report["drift_detected"] is False
+    assert "No significant climate drift" in drift.format_markdown_report(report)
 
 
-def test_discord_alert_posts_when_webhook_configured():
-    report = {
-        "drift_detected": True,
-        "drifted_feature_count": 2,
-        "drifted_features": ["season_rain_mm", "rain_anomaly"],
-        "current_rows": 100,
-        "reference_rows": 500,
-        "features": {
-            "season_rain_mm": {"reference_mean": 200.0, "current_mean": 550.0, "ks_statistic": 0.62, "p_value": 0.0},
-            "rain_anomaly": {"reference_mean": 0.0, "current_mean": 310.0, "ks_statistic": 0.65, "p_value": 0.0},
-        },
-    }
-    mock_resp = MagicMock(status_code=204)
-    with patch("src.drift.requests.post", return_value=mock_resp) as mock_post:
-        sent = send_discord_alert(report, label="year=2022", webhook_url="https://discord.com/api/webhooks/test/token")
-        assert sent is True
-        mock_post.assert_called_once()
+# ---------- which training years ----------
+
+def test_reference_years_come_from_the_live_models_best_run(tmp_path):
+    best = tmp_path / "best_run.json"
+    best.write_text(json.dumps({"train_end": 2019}))
+    assert reference_end(best_run_path=str(best), router_url="") == (2019, str(best))
 
 
-def test_run_drift_check_writes_report(tmp_path):
-    df = _make_sample_df()
-    csv_path = tmp_path / "processed.csv"
-    report_path = tmp_path / "drift_report.json"
-    df.to_csv(csv_path, index=False)
+def test_reference_years_come_from_the_live_service_when_there_is_no_local_file(tmp_path):
+    answer = MagicMock()
+    answer.json.return_value = {"train_end": 2019, "image_tag": "retrain-3"}
+    with patch("src.drift.requests.get", return_value=answer) as get:
+        assert reference_end(best_run_path=str(tmp_path / "none.json"), router_url="https://router") == (
+            2019, "live service /version")
+    get.assert_called_once_with("https://router/version", timeout=120)
 
-    report = run_drift_check(data_path=str(csv_path), target_year=2022, report_path=str(report_path))
-    assert report_path.exists()
-    assert report["drift_detected"] is True
 
+def test_without_any_source_the_reference_is_the_train_py_split(tmp_path):
+    with patch("src.drift.requests.get", side_effect=drift.requests.ConnectionError("asleep")):
+        assert reference_end(best_run_path=str(tmp_path / "none.json"), router_url="https://router") == (
+            2017, "src/train.py split")
+    assert reference_end(2020) == (2020, "--train-end")
+
+
+def test_train_py_and_the_api_report_the_training_years():
+    from src import app, train
+    assert "train_end" in app.VERSION_FIELDS
+    assert train.TRAIN_END == 2017
+
+
+# ---------- alerts ----------
+
+def test_discord_alert_posts_when_webhook_configured(tmp_path):
+    report = run_drift_check(target_year=2022, report_path=str(tmp_path / "r.json"), quiet=True, train_end=2019)
+    with patch("src.drift.requests.post", return_value=MagicMock(status_code=204)) as post:
+        assert send_discord_alert(report, webhook_url="https://discord.com/api/webhooks/test/token") is True
+    message = post.call_args.kwargs["json"]["content"]
+    assert "**cotton** (year `2022`" in message and "(<= `2019`)" in message
+
+
+# ---------- retraining gate ----------
 
 def test_should_promote_gate():
     assert should_promote(0.145, 0.150) is True
@@ -107,31 +138,23 @@ def test_should_promote_gate():
     assert should_promote(0.160, None) is True
 
 
-def test_expanding_splits_preserve_baseline_and_advance():
-    df_2023 = _make_sample_df(n_per_year=8)
-    _, _, _, bounds_2023 = compute_expanding_splits(df_2023)
-    assert bounds_2023 == (2017, 2018, 2020, 2021, 2023)
-
-    extra = df_2023[df_2023["year"] == 2023].copy()
-    extra["year"] = 2024
-    df_2024 = pd.concat([df_2023, extra], ignore_index=True)
-    _, _, _, bounds_2024 = compute_expanding_splits(df_2024)
-    assert bounds_2024 == (2018, 2019, 2021, 2022, 2024)
+def test_expanding_splits_follow_the_newest_year():
+    _, _, _, bounds = compute_expanding_splits(GOLD)                       # data up to 2025
+    assert bounds == (2019, 2020, 2022, 2023, 2025)
+    _, _, _, bounds = compute_expanding_splits(GOLD[GOLD["year"] <= 2023])  # the M1 data, up to 2023
+    assert bounds == (2017, 2018, 2020, 2021, 2023)
 
 
 def test_retrain_rejects_when_not_better(tmp_path, monkeypatch):
+    data = os.path.abspath(layers.PROCESSED)
     monkeypatch.chdir(tmp_path)
-    df = _make_sample_df(n_per_year=16)
-    csv_path = tmp_path / "processed.csv"
-    df.to_csv(csv_path, index=False)
-
     best_run_path = tmp_path / "models" / "best_run.json"
     best_run_path.parent.mkdir(parents=True, exist_ok=True)
-    best_run_path.write_text(json.dumps({"val_score": 0.0}))
+    best_run_path.write_text(json.dumps({"val_score": 0.0}))  # a score no model can beat
 
     tiny_candidate = [("random_forest", RandomForestRegressor, {"n_estimators": 10, "max_depth": 3})]
     res = retrain(
-        data_path=str(csv_path),
+        data_path=data,
         best_run_path=str(best_run_path),
         model_path=str(tmp_path / "models" / "model.pkl"),
         force=True,
@@ -139,3 +162,4 @@ def test_retrain_rejects_when_not_better(tmp_path, monkeypatch):
     )
     assert res["promoted"] is False
     assert res["status"] == "rejected_not_better"
+    assert res["train_end"] == 2019
