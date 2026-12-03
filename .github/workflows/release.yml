@@ -4,7 +4,8 @@ name: Release (blue-green on Render)
 # and then all traffic moves to it in one step. The old version keeps running, so a rollback is
 # one step too. The steps are in src/blue_green.py; the router is src/router.py.
 #
-#   push a tag v*          build the image, check it starts, push it to
+#   push a tag v*          build the image (the new code with the LIVE model, copied from the
+#                          image that is live now), check it starts, push it to
 #                          ghcr.io/<owner>/<repo>:<tag>, then release it
 #   run by hand: release   release an image tag that is already in the registry (e.g. an older one)
 #                rollback  send traffic back to the other colour
@@ -39,32 +40,70 @@ permissions:
   packages: write
 
 jobs:
-  # 1. On a tag: build the version-tagged image, check it starts and answers, then push it.
+  # 1. On a tag: build the version-tagged image with the NEW CODE and the LIVE MODEL, check it starts
+  #    and answers, then push it. A release ships code; the model changes only through retraining
+  #    (.github/workflows/retrain.yml), where a new model must beat the live one on the same years.
+  #    So the image keeps the model of the image that is live now (Dockerfile.pretrained). Only before
+  #    blue-green is set up (no Render settings) is a model trained during the build (Dockerfile).
   image:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.name.outputs.image }}
+    env:
+      ROUTER_URL: ${{ vars.ROUTER_URL }}
+      BLUE_PUBLIC_URL: ${{ vars.BLUE_PUBLIC_URL }}
+      GREEN_PUBLIC_URL: ${{ vars.GREEN_PUBLIC_URL }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install httpx (to ask the router which image is live)
+        run: pip install "$(grep '^httpx==' requirements.txt)"
       - name: Image name (the registry needs lower case)
         id: name
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+      - name: Copy the model out of the live image
+        id: model
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if [ -z "$ROUTER_URL" ]; then
+            echo "Blue-green is not set up yet: the model is trained during the build."
+            echo "kept=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          LIVE=$(python -m src.blue_green live-tag) || {
+            echo "::error::Could not find the image the live colour runs. Not releasing: a release must keep the live model."; exit 1; }
+          docker pull "ghcr.io/${GITHUB_REPOSITORY,,}:${LIVE}"
+          CID=$(docker create "ghcr.io/${GITHUB_REPOSITORY,,}:${LIVE}")
+          mkdir -p models
+          docker cp "$CID:/app/models/model.pkl" models/model.pkl
+          docker cp "$CID:/app/models/best_run.json" models/best_run.json
+          docker rm "$CID"
+          echo "Keeping the model of the live image ${LIVE}."
+          echo "kept=$LIVE" >> "$GITHUB_OUTPUT"
       - name: Build the image
-        run: >
-          docker build --build-arg GITHUB_SHA=${{ github.sha }} --build-arg IMAGE_TAG=${{ github.ref_name }}
-          -t ${{ steps.name.outputs.image }} .
+        run: |
+          if [ -n "${{ steps.model.outputs.kept }}" ]; then FILE=Dockerfile.pretrained; else FILE=Dockerfile; fi
+          docker build -f "$FILE" --build-arg GITHUB_SHA=${{ github.sha }} --build-arg IMAGE_TAG=${{ github.ref_name }} \
+            -t ${{ steps.name.outputs.image }} .
       - name: Check it starts and answers before it is pushed
         run: |
           docker run -d --name api -p 8000:8000 ${{ steps.name.outputs.image }}
           for i in $(seq 1 30); do curl -fsS http://localhost:8000/health && break; sleep 2; done
-          curl -fsS http://localhost:8000/version | grep -q '"image_tag":"${{ github.ref_name }}"'
+          curl -fsS http://localhost:8000/version > version.json
+          grep -q '"image_tag":"${{ github.ref_name }}"' version.json
           curl -fsS -X POST http://localhost:8000/predict -H "Content-Type: application/json" \
             -d '{"district":"Faisalabad","province":"Punjab","crop":"wheat","year":2025,"season_tmax_mean":29.57,"season_rain_mm":63.93,"heat_days_40c":22,"rain_anomaly":-19.59,"soil_ph":8.02,"soil_oc":7.18,"soil_clay":20.99,"soil_sand":34.26,"soil_nitrogen":0.73,"prev_yield":3.764,"prev2_yield":3.659,"prev3_yield":3.276}'
+          if [ -n "${{ steps.model.outputs.kept }}" ]; then
+            # the new image must serve exactly the live model: same validation score in /version
+            python -c "import json,sys; a=json.load(open('version.json'))['val_score']; b=json.load(open('models/best_run.json'))['val_score']; sys.exit(0 if a==b else 'the image does not serve the live model')"
+            echo "Model kept from ${{ steps.model.outputs.kept }}: val_score $(python -c "import json;print(json.load(open('version.json'))['val_score'])")" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Model trained during the build (blue-green not set up yet)." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Push it to the GitHub container registry
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push ${{ steps.name.outputs.image }}
+        run: docker push ${{ steps.name.outputs.image }}
 
   # 2. Release, roll back or show the status on Render.
   deploy:
