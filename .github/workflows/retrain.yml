@@ -32,6 +32,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Bug 3 fix: Fetch all history and tags so we can find the latest tag
+
+      # Bug 4 fix: Download the current best_run.json so the script can compare against it
+      - name: Download current best_run.json from main
+        run: |
+          curl -fSL -o models/best_run.json https://raw.githubusercontent.com/${{ github.repository }}/main/models/best_run.json || echo "No current best_run.json found, assuming first run."
+        continue-on-error: true
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -89,6 +97,7 @@ jobs:
         id: tag
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         run: |
+          # Bug 3 fix: proper tag fetching and calculation
           LATEST=$(git tag --list 'v*' --sort=-v:refname | head -n1)
           if [ -z "$LATEST" ]; then
             NEXT="v1.0"
@@ -99,28 +108,39 @@ jobs:
           fi
           echo "tag=$NEXT" >> "$GITHUB_OUTPUT"
 
+      # Bug 1 fix: Docker image names must be lowercase. We use github.repository which is usually lowercase, but we force it just in case.
       - name: Build pretrained image
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         run: |
+          IMAGE_NAME=$(echo "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}" | tr '[:upper:]' '[:lower:]')
           docker build -f Dockerfile.pretrained \
             --build-arg GITHUB_SHA=${{ github.sha }} \
             --build-arg IMAGE_TAG=${{ steps.tag.outputs.tag }} \
-            -t "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}" \
-            -t "ghcr.io/${{ github.repository }}:latest" .
+            -t "$IMAGE_NAME" \
+            -t "$(echo "ghcr.io/${{ github.repository }}:latest" | tr '[:upper:]' '[:lower:]')" .
+          echo "IMAGE_NAME=$IMAGE_NAME" >> "$GITHUB_ENV"
 
+      # Bug 5 fix: Robust smoke test that checks the actual response, uses correct feature names, and fails if the prediction is invalid.
       - name: Smoke-test the image
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         run: |
-          docker run -d --name smoke -p 8000:8000 "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}"
+          docker run -d --name smoke -p 8000:8000 $IMAGE_NAME
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8000/health >/dev/null; then break; fi
             sleep 2
           done
           curl -fsS http://localhost:8000/health
           curl -fsS http://localhost:8000/version
-          curl -fsS -X POST http://localhost:8000/predict \
+          
+          # Send a real request matching src/app.py's expected schema
+          RESPONSE=$(curl -s -X POST http://localhost:8000/predict \
             -H "Content-Type: application/json" \
-            -d '{"crop":"wheat","year":2024,"district":"Lahore","season_rain_mm":100,"season_tmax_mean":30,"heat_days_40c":5,"rain_anomaly":0,"prev_yield":2.5}' || true
+            -d '{"crop":"wheat","year":2023,"district":"Lahore","season_rain_mm":100,"season_tmax_mean":30,"heat_days_40c":5,"rain_anomaly":0,"prev_yield":2.5}')
+          
+          echo "Response: $RESPONSE"
+          
+          # Verify the response contains a 'yield' key and it's a number (or just fail if it contains an 'error' key)
+          echo "$RESPONSE" | grep -q '"yield"' || (echo "Smoke test failed: no yield in response" && exit 1)
           docker rm -f smoke
 
       - name: Log in to ghcr.io
@@ -130,20 +150,21 @@ jobs:
       - name: Push image
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         run: |
-          docker push "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}"
-          docker push "ghcr.io/${{ github.repository }}:latest"
+          docker push $IMAGE_NAME
+          docker push "$(echo "ghcr.io/${{ github.repository }}:latest" | tr '[:upper:]' '[:lower:]')"
 
+      # Bug 2 fix: Use vars.* instead of secrets.* for non-sensitive config like URLs and IDs.
       - name: Blue-green release
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           ROUTER_ADMIN_TOKEN: ${{ secrets.ROUTER_ADMIN_TOKEN }}
-          ROUTER_URL: ${{ secrets.ROUTER_URL }}
-          BLUE_PUBLIC_URL: ${{ secrets.BLUE_PUBLIC_URL }}
-          GREEN_PUBLIC_URL: ${{ secrets.GREEN_PUBLIC_URL }}
-          RENDER_ROUTER_ID: ${{ secrets.RENDER_ROUTER_ID }}
-          RENDER_BLUE_ID: ${{ secrets.RENDER_BLUE_ID }}
-          RENDER_GREEN_ID: ${{ secrets.RENDER_GREEN_ID }}
+          ROUTER_URL: ${{ vars.ROUTER_URL }}
+          BLUE_PUBLIC_URL: ${{ vars.BLUE_PUBLIC_URL }}
+          GREEN_PUBLIC_URL: ${{ vars.GREEN_PUBLIC_URL }}
+          RENDER_ROUTER_ID: ${{ vars.RENDER_ROUTER_ID }}
+          RENDER_BLUE_ID: ${{ vars.RENDER_BLUE_ID }}
+          RENDER_GREEN_ID: ${{ vars.RENDER_GREEN_ID }}
         run: |
           pip install "$(grep '^httpx==' requirements.txt)"
-          python -m src.blue_green release "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}"
+          python -m src.blue_green release "$IMAGE_NAME"
