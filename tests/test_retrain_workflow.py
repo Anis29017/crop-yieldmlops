@@ -21,8 +21,9 @@ def test_retrain_workflow_has_push_trigger_on_data_versions():
 
 def test_retrain_workflow_release_steps_exist():
     text = WORKFLOW_PATH.read_text()
-    # Test the specific fixes requested by Anis
-    assert "docker pull ghcr.io" in text  # Fetching the live model
+    # Test the fixes requested by Anis
+    assert "router/status" in text  # Finding live color
+    assert "LIVE_TAG" in text       # Finding live image tag
     assert "predicted_yield_t_ha" in text # Correct API response key
     assert "retrain-${{ github.run_number }}" in text # Unique image tag
     assert "git tag -a" in text # Pushing the git tag
