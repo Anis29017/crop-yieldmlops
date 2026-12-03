@@ -59,10 +59,11 @@ jobs:
       - name: Fetch current production model
         run: |
           mkdir -p models
+          REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker pull ghcr.io/${{ github.repository }}:latest || echo "No previous image found, assuming first run."
-          if docker image inspect ghcr.io/${{ github.repository }}:latest >/dev/null 2>&1; then
-            CONTAINER_ID=$(docker create ghcr.io/${{ github.repository }}:latest)
+          docker pull ghcr.io/${REPO_LOWER}:latest || echo "No previous image found, assuming first run."
+          if docker image inspect ghcr.io/${REPO_LOWER}:latest >/dev/null 2>&1; then
+            CONTAINER_ID=$(docker create ghcr.io/${REPO_LOWER}:latest)
             docker cp $CONTAINER_ID:/app/models/model.pkl models/model.pkl || true
             docker cp $CONTAINER_ID:/app/models/best_run.json models/best_run.json || true
             docker rm $CONTAINER_ID
