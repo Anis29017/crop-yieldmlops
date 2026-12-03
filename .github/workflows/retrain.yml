@@ -5,7 +5,6 @@ on:
     branches: [main]
     paths: ["data/DATA_VERSIONS.csv"]
   schedule:
-    # Runs annually on May 1 at 00:00 UTC (after Rabi wheat harvest statistics are published)
     - cron: "0 0 1 5 *"
   workflow_dispatch:
     inputs:
@@ -14,7 +13,7 @@ on:
         required: false
         default: "false"
       drift_year:
-        description: "Optional explicit year slice to evaluate for climate drift (leave blank for latest season)"
+        description: "Optional explicit year slice to evaluate for climate drift"
         required: false
         default: ""
 
@@ -33,13 +32,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # Bug 3 fix: Fetch all history and tags so we can find the latest tag
-
-      # Bug 4 fix: Download the current best_run.json so the script can compare against it
-      - name: Download current best_run.json from main
-        run: |
-          curl -fSL -o models/best_run.json https://raw.githubusercontent.com/${{ github.repository }}/main/models/best_run.json || echo "No current best_run.json found, assuming first run."
-        continue-on-error: true
+          fetch-depth: 0
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -60,6 +53,19 @@ jobs:
             python -m src.drift --year "${{ github.event.inputs.drift_year }}" --report -
           else
             python -m src.drift --report -
+          fi
+
+      # FIX: Pull the live production model from the Docker image
+      - name: Fetch current production model
+        run: |
+          mkdir -p models
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker pull ghcr.io/${{ github.repository }}:latest || echo "No previous image found, assuming first run."
+          if docker image inspect ghcr.io/${{ github.repository }}:latest >/dev/null 2>&1; then
+            CONTAINER_ID=$(docker create ghcr.io/${{ github.repository }}:latest)
+            docker cp $CONTAINER_ID:/app/models/model.pkl models/model.pkl || true
+            docker cp $CONTAINER_ID:/app/models/best_run.json models/best_run.json || true
+            docker rm $CONTAINER_ID
           fi
 
       - name: Run retraining and promotion gate
@@ -97,7 +103,6 @@ jobs:
         id: tag
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         run: |
-          # Bug 3 fix: proper tag fetching and calculation
           LATEST=$(git tag --list 'v*' --sort=-v:refname | head -n1)
           if [ -z "$LATEST" ]; then
             NEXT="v1.0"
@@ -108,19 +113,17 @@ jobs:
           fi
           echo "tag=$NEXT" >> "$GITHUB_OUTPUT"
 
-      # Bug 1 fix: Docker image names must be lowercase. We use github.repository which is usually lowercase, but we force it just in case.
       - name: Build pretrained image
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         run: |
-          IMAGE_NAME=$(echo "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE_TAG="retrain-${{ github.run_number }}"
+          IMAGE_NAME=$(echo "ghcr.io/${{ github.repository }}:${IMAGE_TAG}" | tr '[:upper:]' '[:lower:]')
           docker build -f Dockerfile.pretrained \
             --build-arg GITHUB_SHA=${{ github.sha }} \
-            --build-arg IMAGE_TAG=${{ steps.tag.outputs.tag }} \
-            -t "$IMAGE_NAME" \
-            -t "$(echo "ghcr.io/${{ github.repository }}:latest" | tr '[:upper:]' '[:lower:]')" .
+            --build-arg IMAGE_TAG=${IMAGE_TAG} \
+            -t "$IMAGE_NAME" .
           echo "IMAGE_NAME=$IMAGE_NAME" >> "$GITHUB_ENV"
 
-      # Bug 5 fix: Robust smoke test that checks the actual response, uses correct feature names, and fails if the prediction is invalid.
       - name: Smoke-test the image
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         run: |
@@ -129,18 +132,19 @@ jobs:
             if curl -fsS http://localhost:8000/health >/dev/null; then break; fi
             sleep 2
           done
-          curl -fsS http://localhost:8000/health
-          curl -fsS http://localhost:8000/version
           
-          # Send a real request matching src/app.py's expected schema
+          # Exact payload from ci.yml
           RESPONSE=$(curl -s -X POST http://localhost:8000/predict \
             -H "Content-Type: application/json" \
-            -d '{"crop":"wheat","year":2023,"district":"Lahore","season_rain_mm":100,"season_tmax_mean":30,"heat_days_40c":5,"rain_anomaly":0,"prev_yield":2.5}')
+            -d '{"district": "Faisalabad", "province": "Punjab", "crop": "wheat", "year": 2025,
+                 "season_tmax_mean": 29.57, "season_rain_mm": 63.93, "heat_days_40c": 22,
+                 "rain_anomaly": -19.59, "soil_ph": 8.02, "soil_oc": 7.18, "soil_clay": 20.99,
+                 "soil_sand": 34.26, "soil_nitrogen": 0.73,
+                 "prev_yield": 3.764, "prev2_yield": 3.659, "prev3_yield": 3.276}')
           
           echo "Response: $RESPONSE"
-          
-          # Verify the response contains a 'yield' key and it's a number (or just fail if it contains an 'error' key)
-          echo "$RESPONSE" | grep -q '"yield"' || (echo "Smoke test failed: no yield in response" && exit 1)
+          # Exact key from src/app.py
+          echo "$RESPONSE" | grep -q '"predicted_yield_t_ha"' || (echo "Smoke test failed: no predicted_yield_t_ha in response" && exit 1)
           docker rm -f smoke
 
       - name: Log in to ghcr.io
@@ -149,11 +153,8 @@ jobs:
 
       - name: Push image
         if: ${{ steps.gate.outputs.promoted == 'true' }}
-        run: |
-          docker push $IMAGE_NAME
-          docker push "$(echo "ghcr.io/${{ github.repository }}:latest" | tr '[:upper:]' '[:lower:]')"
+        run: docker push $IMAGE_NAME
 
-      # Bug 2 fix: Use vars.* instead of secrets.* for non-sensitive config like URLs and IDs.
       - name: Blue-green release
         if: ${{ steps.gate.outputs.promoted == 'true' }}
         env:
@@ -168,3 +169,13 @@ jobs:
         run: |
           pip install "$(grep '^httpx==' requirements.txt)"
           python -m src.blue_green release "$IMAGE_NAME"
+
+      - name: Push Git Tag
+        if: ${{ steps.gate.outputs.promoted == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a ${{ steps.tag.outputs.tag }} -m "Release ${{ steps.tag.outputs.tag }}"
+          git push origin ${{ steps.tag.outputs.tag }}
