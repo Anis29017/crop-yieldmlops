@@ -278,3 +278,49 @@ def test_the_compose_file_is_valid_and_runs_blue_green_and_the_router():
     env = services["router"]["environment"]
     assert env["BLUE_URL"] == "http://blue:8000" and env["GREEN_URL"] == "http://green:8000"
     assert {"ROUTER_ADMIN_TOKEN", "RBAC_USERS", "SESSION_SECRET", "AUDIT_FILE"} <= set(env)
+
+
+# ---------- a release keeps the live model ----------
+
+def test_live_tag_is_the_image_the_live_colour_runs():
+    w = World(live="green")
+    w.tags["green"] = "retrain-3"
+    assert bg.live_tag(w.client(), URLS) == "retrain-3"
+
+
+def test_live_tag_is_none_when_the_router_cannot_be_reached():
+    def down(request):
+        raise httpx.ConnectError("asleep")
+
+    assert bg.live_tag(httpx.Client(transport=httpx.MockTransport(down)), URLS) is None
+
+
+def test_the_live_tag_command_prints_the_tag_or_fails(monkeypatch, capsys):
+    w = World()
+    w.tags["blue"] = "v2.6"
+    monkeypatch.setattr(bg, "URLS", URLS)
+    real_client = httpx.Client  # kept before it is replaced below; main() closes each client it gets
+    monkeypatch.setattr(bg.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(w.handler)))
+    assert bg.main(["live-tag"]) == 0 and capsys.readouterr().out == "v2.6\n"
+    monkeypatch.setattr(bg, "live_tag", lambda client, urls=URLS: None)
+    assert bg.main(["live-tag"]) == 1 and capsys.readouterr().out == ""
+
+
+def test_the_release_workflow_ships_code_with_the_live_model():
+    """A tag builds the new code with the model copied from the live image, checks the image serves
+    exactly that model, and refuses to release (rather than retrain) if the live image is unknown."""
+    import yaml
+
+    with open(".github/workflows/release.yml") as f:
+        steps = yaml.safe_load(f)["jobs"]["image"]["steps"]
+    run = {s.get("name"): s.get("run", "") for s in steps}
+    copy = run["Copy the model out of the live image"]
+    assert "python -m src.blue_green live-tag" in copy and "exit 1" in copy
+    assert "/app/models/model.pkl" in copy and "/app/models/best_run.json" in copy
+    assert "FILE=Dockerfile.pretrained" in run["Build the image"]
+    assert "the image does not serve the live model" in run["Check it starts and answers before it is pushed"]
+    with open("Dockerfile.pretrained") as f:
+        assert "COPY models/model.pkl models/best_run.json models/" in f.read()
+    with open(".dockerignore") as f:
+        ignore = f.read().split()
+    assert "!models/model.pkl" in ignore and "!models/best_run.json" in ignore

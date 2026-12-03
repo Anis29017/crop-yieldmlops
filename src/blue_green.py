@@ -13,6 +13,9 @@ environment variables, listed below):
                                             ghcr.io/anis29017/crop-yieldmlops:v3.1) to the idle
                                             colour, wait until it is live and checked, then switch
                                             (.github/workflows/release.yml runs this)
+  python -m src.blue_green live-tag         print the image tag the live colour runs (exit 1 if it
+                                            cannot be found); a release copies that image's model,
+                                            so shipping code never replaces the promoted model
 
 Before any switch, the target colour must pass these checks, or nothing changes:
   1. GET /health answers {"status": "ok"}
@@ -266,6 +269,15 @@ def release(image, client, render, urls=URLS, token="", history_file=HISTORY_FIL
     return switch(idle, client, urls, token, history_file, render, image_tag=tag)
 
 
+def live_tag(client, urls=URLS):
+    """The image tag the live colour runs (e.g. retrain-3), or None if it cannot be found."""
+    try:
+        color = live_color(client, urls)
+    except (httpx.HTTPError, ValueError, KeyError):
+        return None
+    return version_of(color, client, urls).get("image_tag") or None
+
+
 def status(client, urls=URLS):
     lines = [f"Live colour: {live_color(client, urls)} (router at {urls['router']})"]
     for color in COLORS:
@@ -284,11 +296,16 @@ def main(argv=None):
     sw = sub.add_parser("switch")
     sw.add_argument("color", choices=COLORS)
     sub.add_parser("rollback")
+    sub.add_parser("live-tag")
     rel = sub.add_parser("release")
     rel.add_argument("image", help="image with its tag, e.g. ghcr.io/anis29017/crop-yieldmlops:v3.1")
     args = ap.parse_args(argv)
     token = os.getenv("ROUTER_ADMIN_TOKEN", "")
     with httpx.Client(timeout=TIMEOUT) as client:
+        if args.command == "live-tag":
+            tag = live_tag(client, URLS)
+            print(tag or "", end="\n" if tag else "")
+            return 0 if tag else 1
         if args.command == "status":
             text, ok = status(client), True
         else:
