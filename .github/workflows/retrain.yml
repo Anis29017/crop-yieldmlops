@@ -44,6 +44,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          sudo apt-get update && sudo apt-get install -y jq
 
       - name: Run per-crop drift check
         env:
@@ -55,17 +56,43 @@ jobs:
             python -m src.drift --report -
           fi
 
-      # FIX: Pull the live production model from the Docker image
+      # FIX: Ask router for live tag, fallback to latest git tag, pull and extract model
       - name: Fetch current production model
+        env:
+          ROUTER_URL: ${{ vars.ROUTER_URL }}
         run: |
           mkdir -p models
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker pull ghcr.io/${REPO_LOWER}:latest || echo "No previous image found, assuming first run."
-          if docker image inspect ghcr.io/${REPO_LOWER}:latest >/dev/null 2>&1; then
-            CONTAINER_ID=$(docker create ghcr.io/${REPO_LOWER}:latest)
-            docker cp $CONTAINER_ID:/app/models/model.pkl models/model.pkl || true
-            docker cp $CONTAINER_ID:/app/models/best_run.json models/best_run.json || true
+          
+          # 1. Try to get the live tag from the router
+          LIVE_COLOR=$(curl -s "${ROUTER_URL}/router/status" | jq -r '.active' 2>/dev/null || echo "")
+          LIVE_TAG=""
+          
+          if [ -n "$LIVE_COLOR" ] && [ "$LIVE_COLOR" != "null" ]; then
+            if [ "$LIVE_COLOR" = "blue" ]; then 
+              LIVE_URL="${{ vars.BLUE_PUBLIC_URL }}"; 
+            else 
+              LIVE_URL="${{ vars.GREEN_PUBLIC_URL }}"; 
+            fi
+            LIVE_TAG=$(curl -s "${LIVE_URL}/version" | jq -r '.image_tag' 2>/dev/null || echo "")
+          fi
+          
+          # 2. Fallback: If router failed or tag is blank, use the latest git tag
+          if [ -z "$LIVE_TAG" ] || [ "$LIVE_TAG" = "null" ]; then
+            echo "WARNING: Could not get live tag from router. Falling back to latest git tag."
+            LATEST_GIT=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+            LIVE_TAG=${LATEST_GIT:-"v1.0"}
+          fi
+          
+          echo "Using image tag: $LIVE_TAG"
+          
+          # 3. Pull the image and extract the model
+          docker pull "ghcr.io/${REPO_LOWER}:${LIVE_TAG}" || echo "Failed to pull ${LIVE_TAG}"
+          if docker image inspect "ghcr.io/${REPO_LOWER}:${LIVE_TAG}" >/dev/null 2>&1; then
+            CONTAINER_ID=$(docker create "ghcr.io/${REPO_LOWER}:${LIVE_TAG}")
+            docker cp $CONTAINER_ID:/app/models/model.pkl models/model.pkl || echo "WARNING: model.pkl not found."
+            docker cp $CONTAINER_ID:/app/models/best_run.json models/best_run.json || echo "WARNING: best_run.json not found."
             docker rm $CONTAINER_ID
           fi
 
@@ -134,7 +161,6 @@ jobs:
             sleep 2
           done
           
-          # Exact payload from ci.yml
           RESPONSE=$(curl -s -X POST http://localhost:8000/predict \
             -H "Content-Type: application/json" \
             -d '{"district": "Faisalabad", "province": "Punjab", "crop": "wheat", "year": 2025,
@@ -144,13 +170,8 @@ jobs:
                  "prev_yield": 3.764, "prev2_yield": 3.659, "prev3_yield": 3.276}')
           
           echo "Response: $RESPONSE"
-          # Exact key from src/app.py
           echo "$RESPONSE" | grep -q '"predicted_yield_t_ha"' || (echo "Smoke test failed: no predicted_yield_t_ha in response" && exit 1)
           docker rm -f smoke
-
-      - name: Log in to ghcr.io
-        if: ${{ steps.gate.outputs.promoted == 'true' }}
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Push image
         if: ${{ steps.gate.outputs.promoted == 'true' }}
