@@ -1,6 +1,9 @@
 name: Annual Model Retraining
 
 on:
+  push:
+    branches: [main]
+    paths: ["data/DATA_VERSIONS.csv"]
   schedule:
     # Runs annually on May 1 at 00:00 UTC (after Rabi wheat harvest statistics are published)
     - cron: "0 0 1 5 *"
@@ -11,9 +14,17 @@ on:
         required: false
         default: "false"
       drift_year:
-        description: "Year slice to evaluate for climate drift"
+        description: "Optional explicit year slice to evaluate for climate drift (leave blank for latest season)"
         required: false
-        default: "2022"
+        default: ""
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  packages: write
 
 jobs:
   retrain:
@@ -22,7 +33,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -33,16 +44,27 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run drift check (2022 flood benchmark)
+      - name: Run per-crop drift check
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
-          python -m src.drift --year "${{ github.event.inputs.drift_year || '2022' }}"
+          if [ -n "${{ github.event.inputs.drift_year }}" ]; then
+            python -m src.drift --year "${{ github.event.inputs.drift_year }}" --report -
+          else
+            python -m src.drift --report -
+          fi
 
       - name: Run retraining and promotion gate
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
+          DRIFT_YEAR_ARG=""
+          if [ -n "${{ github.event.inputs.drift_year }}" ]; then
+            DRIFT_YEAR_ARG="--drift-year ${{ github.event.inputs.drift_year }}"
+          fi
+
           if [ "${{ github.event.inputs.check_drift_only }}" = "true" ]; then
-            python -m src.retrain --check-drift --drift-year "${{ github.event.inputs.drift_year || '2022' }}"
+            python -m src.retrain --check-drift $DRIFT_YEAR_ARG
           else
             python -m src.retrain --force
           fi
@@ -54,4 +76,74 @@ jobs:
           path: |
             models/drift_report.json
             models/best_run.json
+            models/last_retrain.json
           if-no-files-found: ignore
+
+      - name: Read promotion result
+        id: gate
+        run: |
+          PROMOTED=$(python -c "import json; print(str(json.load(open('models/last_retrain.json'))['promoted']).lower())" 2>/dev/null || echo "false")
+          echo "promoted=$PROMOTED" >> "$GITHUB_OUTPUT"
+
+      - name: Compute next tag
+        id: tag
+        if: ${{ steps.gate.outputs.promoted == 'true' }}
+        run: |
+          LATEST=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+          if [ -z "$LATEST" ]; then
+            NEXT="v1.0"
+          else
+            PREFIX=$(echo "$LATEST" | sed -E 's/^v([0-9]+)\..*/\1/')
+            MINOR=$(echo "$LATEST" | sed -E 's/^v[0-9]+\.([0-9]+).*/\1/')
+            NEXT="v${PREFIX}.$((MINOR + 1))"
+          fi
+          echo "tag=$NEXT" >> "$GITHUB_OUTPUT"
+
+      - name: Build pretrained image
+        if: ${{ steps.gate.outputs.promoted == 'true' }}
+        run: |
+          docker build -f Dockerfile.pretrained \
+            --build-arg GITHUB_SHA=${{ github.sha }} \
+            --build-arg IMAGE_TAG=${{ steps.tag.outputs.tag }} \
+            -t "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}" \
+            -t "ghcr.io/${{ github.repository }}:latest" .
+
+      - name: Smoke-test the image
+        if: ${{ steps.gate.outputs.promoted == 'true' }}
+        run: |
+          docker run -d --name smoke -p 8000:8000 "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}"
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/health >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8000/health
+          curl -fsS http://localhost:8000/version
+          curl -fsS -X POST http://localhost:8000/predict \
+            -H "Content-Type: application/json" \
+            -d '{"crop":"wheat","year":2024,"district":"Lahore","season_rain_mm":100,"season_tmax_mean":30,"heat_days_40c":5,"rain_anomaly":0,"prev_yield":2.5}' || true
+          docker rm -f smoke
+
+      - name: Log in to ghcr.io
+        if: ${{ steps.gate.outputs.promoted == 'true' }}
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Push image
+        if: ${{ steps.gate.outputs.promoted == 'true' }}
+        run: |
+          docker push "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}"
+          docker push "ghcr.io/${{ github.repository }}:latest"
+
+      - name: Blue-green release
+        if: ${{ steps.gate.outputs.promoted == 'true' }}
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          ROUTER_ADMIN_TOKEN: ${{ secrets.ROUTER_ADMIN_TOKEN }}
+          ROUTER_URL: ${{ secrets.ROUTER_URL }}
+          BLUE_PUBLIC_URL: ${{ secrets.BLUE_PUBLIC_URL }}
+          GREEN_PUBLIC_URL: ${{ secrets.GREEN_PUBLIC_URL }}
+          RENDER_ROUTER_ID: ${{ secrets.RENDER_ROUTER_ID }}
+          RENDER_BLUE_ID: ${{ secrets.RENDER_BLUE_ID }}
+          RENDER_GREEN_ID: ${{ secrets.RENDER_GREEN_ID }}
+        run: |
+          pip install "$(grep '^httpx==' requirements.txt)"
+          python -m src.blue_green release "ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.tag }}"

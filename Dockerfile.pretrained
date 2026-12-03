@@ -1,0 +1,57 @@
+# Crop yield prediction API (Milestone 2) — pretrained image
+#
+# Build:  docker build -f Dockerfile.pretrained -t crop-yield:pretrained .
+# Run:    docker run -p 8000:8000 crop-yield:pretrained
+#
+# Same as Dockerfile, but the model is NOT trained during the build.
+# It is copied in from models/, which the retraining workflow just trained
+# and promoted. The data build steps still run because the API reads
+# data/gold/processed.csv, which the image must produce itself.
+
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PORT=8000 \
+    OMP_NUM_THREADS=1 \
+    LOKY_MAX_CPU_COUNT=1 \
+    GIT_PYTHON_REFRESH=quiet
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# 1. Dependencies first, so Docker reuses this layer when only the code changes.
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+
+# 2. Source code and the real input data (same as Dockerfile).
+COPY src/ src/
+COPY contracts/ contracts/
+COPY data/bronze/Pakistan_Master_Yield_1981-2025.xlsx data/bronze/
+COPY data/silver/district_name_table.csv data/silver/district_points.csv data/silver/climate_features.csv data/silver/soil_features.csv data/silver/
+COPY data/silver/new_yields/ data/silver/new_yields/
+
+ARG GITHUB_SHA
+ARG RENDER_GIT_COMMIT
+ARG IMAGE_TAG
+ENV IMAGE_TAG=${IMAGE_TAG}
+
+# 3. Build the training table ONLY (no src.train).
+RUN python -m src.build_yield_labels \
+    && python -m src.build_master \
+    && python -m src.prepare_data
+
+# 4. Copy the promoted model the retraining workflow produced.
+COPY models/model.pkl models/best_run.json models/
+RUN test -f models/model.pkl
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://localhost:' + os.getenv('PORT', '8000') + '/health', timeout=4)" || exit 1
+
+CMD ["sh", "-c", "uvicorn ${APP_MODULE:-src.app:app} --host 0.0.0.0 --port ${PORT:-8000}"]
