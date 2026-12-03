@@ -68,6 +68,7 @@ jobs:
         if: ${{ !inputs.init }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ROUTER_URL: ${{ vars.ROUTER_URL }}   # drift asks the live service for its training years
         run: |
           python -m src.build_yield_labels
           python -m src.build_master
